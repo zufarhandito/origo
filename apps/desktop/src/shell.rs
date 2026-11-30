@@ -1138,7 +1138,7 @@ pub(super) struct ShellOptions {
     pub ipc_rx: Option<std::sync::mpsc::Receiver<ipc::LaunchIntent>>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum MenuAction {
     Open,
     Reopen,
@@ -1448,7 +1448,27 @@ impl WindowShell {
             _ => content,
         }
     }
+    fn checked(&self, action: MenuAction, cx: &App) -> bool {
+        use MenuAction::*;
+        match action {
+            Sidebar => self.session().is_some_and(|s| s.read(cx).sidebar),
+            Panel => self
+                .session()
+                .is_some_and(|s| s.read(cx).mode == ViewerMode::Organize),
+            FitPage => self
+                .session()
+                .is_some_and(|s| s.read(cx).zoom == Zoom::FitPage),
+            FitWidth => self
+                .session()
+                .is_some_and(|s| s.read(cx).zoom == Zoom::FitWidth),
+            Light => !cx.theme().is_dark(),
+            Dark => cx.theme().is_dark(),
+            _ => false,
+        }
+    }
 }
+#[path = "app_menu.rs"]
+mod app_menu;
 #[path = "recent_files.rs"]
 mod recent_files;
 #[path = "tab_management.rs"]
@@ -1661,101 +1681,7 @@ impl Render for WindowShell {
             .flex_shrink_0()
             .disabled(self.close.is_some() || self.modal(cx))
             .on_click(cx.listener(|this, _, window, cx| this.toggle_tab_picker(window, cx)));
-        let groups: Vec<(&'static str, Vec<(&'static str, MenuAction)>)> = vec![
-            (
-                "Berkas",
-                vec![
-                    ("Buka PDF…  Ctrl+O", Open),
-                    ("Buka ulang tab tertutup  Ctrl+Shift+T", Reopen),
-                    ("Hapus riwayat sesi", ClearSession),
-                    ("Hapus hasil OCR lokal", ClearOcr),
-                    ("OCR seluruh dokumen", OcrBatch),
-                    ("Simpan PDF yang bisa dicari…", OcrExport),
-                    #[cfg(windows)]
-                    ("Sembunyikan ke tray", HideOcrTray),
-                    ("Simpan sebagai…  Ctrl+Shift+S", Save),
-                    ("Cetak PDF  Ctrl+P", Print),
-                    ("Tutup tab  Ctrl+W", Close),
-                    ("Keluar", Quit),
-                ],
-            ),
-            (
-                "Edit",
-                vec![
-                    ("Undo  Ctrl+Z", Undo),
-                    ("Redo  Ctrl+Y", Redo),
-                    ("Salin  Ctrl+C", Copy),
-                    ("Cari teks…  Ctrl+F", Find),
-                    ("Pilih semua halaman", Select),
-                    ("Bersihkan pilihan", Clear),
-                ],
-            ),
-            (
-                "Tampilan",
-                vec![
-                    ("Thumbnail", Sidebar),
-                    ("Panel alat", Panel),
-                    ("Bandingkan dua PDF…", Compare),
-                    ("Tampilan kedua PDF ini", DuplicateView),
-                    ("Keluar tampilan berdampingan", ExitCompare),
-                    ("Halaman pertama", First),
-                    ("Halaman sebelumnya", Previous),
-                    ("Halaman berikutnya", Next),
-                    ("Halaman terakhir", Last),
-                    ("Sesuaikan halaman", FitPage),
-                    ("Sesuaikan lebar", FitWidth),
-                    ("Terang", Light),
-                    ("Gelap", Dark),
-                ],
-            ),
-            (
-                "Alat",
-                vec![
-                    ("Atur halaman", Organize),
-                    ("Impor PDF…", Import),
-                    ("Ekstrak…", Extract),
-                    ("Split PDF…", Split),
-                    ("Ekspor Gambar (PNG / JPEG)…", Png),
-                    ("Ekspor Teks (TXT)…", ExportTxt),
-                    ("Ekstrak Gambar Asli…", ExtractImages),
-                    ("Gambar ke PDF…", ImagesToPdf),
-                    ("Capture Soal Cepat (Floating Widget)…", QuickCapture),
-                    ("Optimize PDF (lossless)…", Optimize),
-                    ("Kompres PDF (Ukuran)…", CompressPdf),
-                    ("Nomor Halaman…", PageNumbers),
-                    ("Watermark…", Watermark),
-                    ("Sensor Permanen (Redaction)…", RedactPdf),
-                    ("Crop & Ukuran Kertas…", CropPaper),
-                    ("Flatten PDF…", FlattenPdf),
-                    ("Properti & Metadata PDF…", EditMetadata),
-                    ("Lindungi PDF (Password)…", EncryptPdf),
-                    ("Buka Kunci PDF…", DecryptPdf),
-                    #[cfg(windows)]
-                    ("Integrasi Menu Explorer…", ShellIntegration),
-                ],
-            ),
-            (
-                "Bantuan",
-                vec![
-                    ("Daftar shortcut", Help),
-                    #[cfg(windows)]
-                    ("Periksa pembaruan", CheckUpdates),
-                    ("Tentang Origo", About),
-                ],
-            ),
-        ];
-        let groups = groups
-            .into_iter()
-            .map(|(label, entries)| {
-                (
-                    label,
-                    entries
-                        .into_iter()
-                        .map(|(title, action)| (title, action, self.enabled(action, cx)))
-                        .collect::<Vec<_>>(),
-                )
-            })
-            .collect::<Vec<_>>();
+        let groups = app_menu::resolve_groups(self, cx);
         let weak = cx.weak_entity();
         let menus = Button::new("application-menu")
             .ghost()
@@ -1764,27 +1690,8 @@ impl Render for WindowShell {
             .tooltip("Menu aplikasi")
             .w(px(34.))
             .h(px(34.))
-            .dropdown_menu(move |mut menu, window, cx| {
-                for (label, entries) in &groups {
-                    let entries = entries.clone();
-                    let weak = weak.clone();
-                    menu = menu.submenu(*label, window, cx, move |mut submenu, _, _| {
-                        for (title, action, enabled) in &entries {
-                            let weak = weak.clone();
-                            let action = *action;
-                            submenu = submenu.item(
-                                PopupMenuItem::new(*title).disabled(!enabled).on_click(
-                                    move |_, window, cx| {
-                                        let _ =
-                                            weak.update(cx, |s, cx| s.action(action, window, cx));
-                                    },
-                                ),
-                            );
-                        }
-                        submenu
-                    });
-                }
-                menu
+            .dropdown_menu(move |menu, window, cx| {
+                app_menu::populate_application_menu(menu, &groups, weak.clone(), window, cx)
             });
         let export_owner = self.resources.export_owner.load(Ordering::SeqCst);
         let job = self

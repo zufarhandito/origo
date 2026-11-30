@@ -1054,19 +1054,34 @@ impl DocumentSession {
             .disabled(self.edits_locked() || self.opening || self.annotation.signature.open)
             .dropdown_menu(move |mut menu, _, _| {
                 use SignatureTransform::*;
-                for (label, operation) in [
-                    ("Putar kiri 90°", RotateLeft),
-                    ("Putar kanan 90°", RotateRight),
-                    ("Balik horizontal", FlipHorizontal),
-                    ("Balik vertikal", FlipVertical),
+                for (label, icon, operation, sep_before) in [
+                    ("Putar kiri 90°", IconName::RotateCcw, RotateLeft, false),
+                    ("Putar kanan 90°", IconName::RotateCw, RotateRight, false),
+                    (
+                        "Balik horizontal",
+                        IconName::FlipHorizontal2,
+                        FlipHorizontal,
+                        true,
+                    ),
+                    (
+                        "Balik vertikal",
+                        IconName::FlipVertical2,
+                        FlipVertical,
+                        false,
+                    ),
                 ] {
+                    if sep_before {
+                        menu = menu.separator();
+                    }
                     let owner = owner.clone();
-                    menu = menu.item(PopupMenuItem::new(label).on_click(move |_, window, cx| {
-                        let _ = owner.update(cx, |view, cx| {
-                            view.transform_selected_signature(operation, cx);
-                            view.focus.focus(window, cx);
-                        });
-                    }));
+                    menu = menu.item(PopupMenuItem::new(label).icon(icon).on_click(
+                        move |_, window, cx| {
+                            let _ = owner.update(cx, |view, cx| {
+                                view.transform_selected_signature(operation, cx);
+                                view.focus.focus(window, cx);
+                            });
+                        },
+                    ));
                 }
                 menu
             })

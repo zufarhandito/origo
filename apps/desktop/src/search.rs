@@ -2,7 +2,7 @@
 use crate::*;
 use gpui::assets::IconName;
 use gpui::component::{
-    ActiveTheme, Disableable, Sizable,
+    ActiveTheme, Disableable, Side, Sizable,
     button::{Button, ButtonVariants},
     input::Input,
     menu::{DropdownMenu, PopupMenuItem},
@@ -445,27 +445,30 @@ impl DocumentSession {
                     .dropdown_menu(move |menu, _, _| {
                         let weak = weak.clone();
                         let weak2 = weak2.clone();
-                        menu.item(
-                            PopupMenuItem::new("Bedakan huruf besar-kecil")
-                                .checked(options.case_sensitive)
-                                .on_click(move |_, _, cx| {
-                                    let _ = weak.update(cx, |this, cx| {
-                                        this.search.options.case_sensitive =
-                                            !options.case_sensitive;
-                                        this.restart_search(cx);
-                                    });
-                                }),
-                        )
-                        .item(
-                            PopupMenuItem::new("Kata utuh")
-                                .checked(options.whole_words)
-                                .on_click(move |_, _, cx| {
-                                    let _ = weak2.update(cx, |this, cx| {
-                                        this.search.options.whole_words = !options.whole_words;
-                                        this.restart_search(cx);
-                                    });
-                                }),
-                        )
+                        menu.check_side(Side::Right)
+                            .item(
+                                PopupMenuItem::new("Bedakan huruf besar-kecil")
+                                    .icon(IconName::CaseSensitive)
+                                    .checked(options.case_sensitive)
+                                    .on_click(move |_, _, cx| {
+                                        let _ = weak.update(cx, |this, cx| {
+                                            this.search.options.case_sensitive =
+                                                !options.case_sensitive;
+                                            this.restart_search(cx);
+                                        });
+                                    }),
+                            )
+                            .item(
+                                PopupMenuItem::new("Kata utuh")
+                                    .icon(IconName::WholeWord)
+                                    .checked(options.whole_words)
+                                    .on_click(move |_, _, cx| {
+                                        let _ = weak2.update(cx, |this, cx| {
+                                            this.search.options.whole_words = !options.whole_words;
+                                            this.restart_search(cx);
+                                        });
+                                    }),
+                            )
                     }),
             )
             .child(

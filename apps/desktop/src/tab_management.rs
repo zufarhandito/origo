@@ -107,34 +107,56 @@ pub(super) fn tab_context_menu(
     let actions = [
         (
             if starred { "Hapus bintang" } else { "Bintangi" },
+            if starred {
+                IconName::StarOff
+            } else {
+                IconName::Star
+            },
             0,
             blocked || !shell.favorites_ready,
+            false,
         ),
-        ("Pindahkan ke awal", 1, blocked || index == 0),
+        (
+            "Pindahkan ke awal",
+            IconName::ArrowLeftToLine,
+            1,
+            blocked || index == 0,
+            true,
+        ),
         (
             "Pindahkan ke akhir",
+            IconName::ArrowRightToLine,
             2,
             blocked || index + 1 == shell.tabs.len(),
+            false,
         ),
-        ("Tutup tab", 3, blocked || shell.opening),
+        ("Tutup tab", IconName::X, 3, blocked || shell.opening, true),
         (
             "Tutup tab lainnya",
+            IconName::CopyX,
             4,
             blocked || shell.opening || shell.tabs.len() == 1,
+            false,
         ),
         (
             "Tutup tab di kanan",
+            IconName::ArrowRightFromLine,
             5,
             blocked || shell.opening || index + 1 == shell.tabs.len(),
+            false,
         ),
     ];
-    for (label, action, disabled) in actions {
+    for (label, icon, action, disabled, sep_before) in actions {
         if action == 0 && shell.active != Some(id) {
             continue;
+        }
+        if sep_before {
+            menu = menu.separator();
         }
         let weak = weak.clone();
         menu = menu.item(
             PopupMenuItem::new(label)
+                .icon(icon)
                 .disabled(disabled)
                 .on_click(move |_, _, cx| {
                     let _ = weak.update(cx, |this, cx| {
@@ -165,8 +187,9 @@ pub(super) fn tab_context_menu(
         );
     }
     let disabled = !shell.enabled(MenuAction::Reopen, cx);
-    menu = menu.item(
+    menu = menu.separator().item(
         PopupMenuItem::new("Buka ulang tab tertutup")
+            .icon(IconName::RotateCcw)
             .disabled(disabled)
             .on_click(move |_, _, cx| {
                 let _ = weak.update(cx, |this, cx| this.reopen_tab(cx));

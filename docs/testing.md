@@ -1,5 +1,26 @@
 # Pengujian Origo
 
+## Perapian menu aplikasi, dropdown toolbar, dan menu konteks tab (dev mode)
+
+Verifikasi dijalankan dalam mode pengembangan (`--locked --offline`, tanpa build release/installer):
+
+- `cargo fmt --all -- --check`,
+  `cargo clippy --workspace --all-targets --locked --offline -- -D warnings` (0 warning), dan
+  `cargo test --workspace --locked --offline` lulus seluruh **147 unit test** (`5 origo-shell-ext`,
+  `39 pdf-application`, `14 pdf-domain`, `2 pdf-engine`, `5 pdf-ocr`, `11 pdf-platform`,
+  `43 pdf-studio` termasuk 2 unit test baru `shell::app_menu::tests` untuk cakupan aksi, larangan
+  duplikat/pemisah berurutan, dan 6 kategori `Alat`, serta `28 qpdf-adapter`).
+- `scripts/compact-titlebar-ui-smoke.ps1 -ExecutablePath target/debug/pdf-studio.exe` lulus seluruh
+  8 pemeriksaan (bukti lokal di `.research/compact-titlebar-338328106935444889cbfe884dd37504`).
+- `scripts/tab-management-ui-smoke.ps1 -Profile debug -ExecutablePath target/debug/pdf-studio.exe`
+  lulus seluruh pemeriksaan menu konteks tab, favorit, drag reorder, dan penutupan tab (bukti lokal
+  di `.research/tab-management-ui-611fe0ad7edd4ee0845733416b90a5de`).
+- Verifikasi visual menu aplikasi pada build dev (bukti lokal di
+  `.research/app-menu-ui-3cb189078c73497a8980a05b3384940e`) memeriksa tampilan terang dan gelap
+  untuk seluruh submenu (`Berkas`, `Edit`, `Tampilan` dengan indikator centang aktif, `Alat` 6
+  kategori terpisah + `scrollable` adaptif, serta `Bantuan`) tanpa pemotongan item dan hash PDF
+  sumber tetap identik.
+
 ## Rilis Origo Preview 0.1.8
 
 Paket rilis `Origo.Preview 0.1.8` dibangun (`--release --locked --offline`) dan dipaketkan ke

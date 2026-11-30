@@ -1,7 +1,7 @@
 use crate::*;
 use gpui::assets::IconName;
 use gpui::component::{
-    ActiveTheme, Disableable, Selectable, Sizable, StyledExt,
+    ActiveTheme, Disableable, Selectable, Side, Sizable, StyledExt,
     button::{Button, ButtonCustomVariant, ButtonVariants},
     input::Input,
     menu::{DropdownMenu, PopupMenuItem},
@@ -149,8 +149,10 @@ impl DocumentSession {
                 let w = weak.clone();
                 let w2 = weak.clone();
                 let mut menu = menu
+                    .check_side(Side::Right)
                     .item(
                         PopupMenuItem::new("Sesuaikan lebar")
+                            .icon(IconName::MoveHorizontal)
                             .checked(zoom == Zoom::FitWidth)
                             .on_click(move |_, _, cx| {
                                 let _ = w.update(cx, |this, cx| this.set_zoom(Zoom::FitWidth, cx));
@@ -158,6 +160,7 @@ impl DocumentSession {
                     )
                     .item(
                         PopupMenuItem::new("Sesuaikan halaman")
+                            .icon(IconName::Maximize2)
                             .checked(zoom == Zoom::FitPage)
                             .on_click(move |_, _, cx| {
                                 let _ = w2.update(cx, |this, cx| this.set_zoom(Zoom::FitPage, cx));
@@ -366,14 +369,18 @@ impl DocumentSession {
                 let w = weak.clone();
                 let w2 = w2.clone();
                 menu.item(
-                    PopupMenuItem::new("Lebih awal - Alt+Up").on_click(move |_, _, cx| {
-                        let _ = w.update(cx, |this, cx| this.move_selection(false, cx));
-                    }),
+                    PopupMenuItem::new("Lebih awal - Alt+Up")
+                        .icon(IconName::ArrowUp)
+                        .on_click(move |_, _, cx| {
+                            let _ = w.update(cx, |this, cx| this.move_selection(false, cx));
+                        }),
                 )
                 .item(
-                    PopupMenuItem::new("Lebih akhir - Alt+Down").on_click(move |_, _, cx| {
-                        let _ = w2.update(cx, |this, cx| this.move_selection(true, cx));
-                    }),
+                    PopupMenuItem::new("Lebih akhir - Alt+Down")
+                        .icon(IconName::ArrowDown)
+                        .on_click(move |_, _, cx| {
+                            let _ = w2.update(cx, |this, cx| this.move_selection(true, cx));
+                        }),
                 )
             });
         let weak = cx.weak_entity();
@@ -387,13 +394,19 @@ impl DocumentSession {
             .dropdown_menu(move |menu, _, _| {
                 let w = weak.clone();
                 let w2 = weak.clone();
-                menu.item(PopupMenuItem::new("Pilih semua").on_click(move |_, _, cx| {
-                    let _ = w.update(cx, |this, cx| this.select_all_pages(true, cx));
-                }))
+                menu.item(
+                    PopupMenuItem::new("Pilih semua")
+                        .icon(IconName::SquareCheck)
+                        .on_click(move |_, _, cx| {
+                            let _ = w.update(cx, |this, cx| this.select_all_pages(true, cx));
+                        }),
+                )
                 .item(
-                    PopupMenuItem::new("Bersihkan pilihan").on_click(move |_, _, cx| {
-                        let _ = w2.update(cx, |this, cx| this.select_all_pages(false, cx));
-                    }),
+                    PopupMenuItem::new("Bersihkan pilihan")
+                        .icon(IconName::SquareDashed)
+                        .on_click(move |_, _, cx| {
+                            let _ = w2.update(cx, |this, cx| this.select_all_pages(false, cx));
+                        }),
                 )
             });
         div()
