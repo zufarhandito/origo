@@ -1,20 +1,52 @@
 # Cetak PDF
 
-Implementasi MVP Windows, 19 November 2026. Acuan perilaku dan sumber primer:
-[riset cetak](research/pdf-printing.md).
+Implementasi MVP Windows, 19 November 2026; pembaruan cetak buku (**Booklet**,
+**Signature**, **Gutter**, dan **Auto/Manual Duplex**), 6 Desember 2026. Acuan perilaku
+dan sumber primer: [riset cetak](research/pdf-printing.md).
 
 Buka **Cetak PDF** dari toolbar, menu Berkas, atau **Ctrl+P**. Pilih semua halaman,
 halaman yang sedang dibaca, atau rentang seperti `1-3,5`. Nomor mengikuti susunan
 workspace sekarang; duplikat diabaikan dan hasil mengikuti urutan workspace.
 Dari split view, Halaman ini mengikuti view yang memanggil perintah.
 
+## Mode Buku (Booklet) & Bolak-balik (Duplex)
+
+Dialog **Cetak PDF** kini mendukung:
+- **Tata letak cetak**:
+  - **Standar (1 hal/sisi)**: satu halaman PDF per sisi kertas.
+  - **Booklet (Buku lipat tengah, 2 hal/sisi)**: secara otomatis mengurutkan halaman
+    (*imposition*) kelipatan 4 pada kertas **Landscape** agar tumpukan kertas tinggal
+    dilipat di tengah menjadi buku.
+- **Mode bolak-balik (Duplex)**:
+  - **Satu sisi** (khusus Standar).
+  - **Otomatis (Tepi Panjang / Tepi Pendek)**: mengatur properti duplex driver
+    (`Duplex.Vertical` / `Duplex.Horizontal`) secara otomatis bila printer mendukung
+    `CanDuplex`. Mode Booklet memilih *Tepi Pendek* sebagai default agar sisi belakang
+    kertas Landscape tidak terbalik; printer fisik tanpa dukungan `CanDuplex` akan
+    menampilkan pesan jelas agar pengguna beralih ke *Manual Terpandu*.
+  - **Manual Terpandu (2 tahap)**: untuk printer non-duplex rumahan — Tahap 1 mencetak
+    seluruh sisi depan, lalu menampilkan dialog panduan balik kertas sebelum melanjutkan
+    Tahap 2 sisi belakang tanpa merender ulang PDF. Opsi **Urutan sisi belakang terbalik**
+    (default aktif) menjaga kesesuaian tumpukan printer yang keluarannya menghadap ke atas,
+    termasuk menyisipkan sisi belakang kosong pada dokumen berhalaman ganjil agar pasangan
+    halaman tidak bergeser.
+  - **Sisi Depan / Ganjil saja** dan **Sisi Belakang / Genap saja** untuk cetak parsial.
+- **Bundel jilid (Signature)** pada Booklet: *Satu tumpukan* atau dibagi per bundel
+  **16 hal (4 lembar)**, **32 hal (8 lembar)**, atau **64 hal (16 lembar)** untuk buku tebal.
+- **Arah jilid** (*Jilid Kiri* standar / *Jilid Kanan* untuk Arab/Manga), **Margin jilid
+  (Gutter)** (`0 / 5 / 8 / 12 mm`), serta opsi **Garis lipatan cetak** (pratinjau layar
+  selalu menampilkan garis lipatan putus-putus sebagai panduan).
+- **Ringkasan langsung** di dialog Cetak menghitung jumlah lembar kertas, jumlah bundel,
+  dan slot kosong sebelum masuk ke pratinjau.
+
 **Pratinjau cetak** menyiapkan snapshot halaman beserta anotasi/tanda tangan yang
 sudah ditempatkan, termasuk perubahan yang belum disimpan. Draft gesture dan UI
-pencarian/seleksi tidak dicetak. Jendela cetak menyediakan navigasi preview,
-**Printer...** (printer, salinan, properti driver), **Kertas / orientasi...**, dan
-**Fit ke area cetak**. Mematikan Fit memakai ukuran fisik 100%; bagian di luar area
+pencarian/seleksi tidak dicetak. Jendela cetak menyediakan navigasi preview per sisi
+(menampilkan susunan `[Hal. kiri | Hal. kanan]` pada Booklet dan orientasi *Landscape*
+secara otomatis), **Printer...** (printer, salinan, properti driver), **Kertas / orientasi...**,
+dan **Fit ke area cetak**. Mematikan Fit memakai ukuran fisik 100%; bagian di luar area
 cetak dapat terpotong. Kertas dipilih untuk seluruh job, bukan otomatis per halaman.
-Pengaturan duplex/warna bergantung driver. Batas salinan 99.
+Pengaturan warna tetap bergantung driver. Batas salinan 99.
 
 Sumber selalu read-only. Cetak tidak mengubah Undo, revisi bersih, atau receipt
 Save As. Batal sebelum submit tidak mengirim halaman; setelah submit, halaman yang
