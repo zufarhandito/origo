@@ -453,9 +453,9 @@ impl DocumentSession {
                         option_button(
                             "toggle-reverse-back",
                             if opts.reverse_back_pass {
-                                "Urutan sisi belakang terbalik: Ya"
+                                "Urutan sisi belakang: Terbalik (akhir→1, baki laser)"
                             } else {
-                                "Urutan sisi belakang terbalik: Tidak"
+                                "Urutan sisi belakang: Normal (1→akhir, standar inkjet)"
                             },
                             opts.reverse_back_pass,
                         )

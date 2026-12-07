@@ -26,9 +26,11 @@ Dialog **Cetak PDF** kini mendukung:
     menampilkan pesan jelas agar pengguna beralih ke *Manual Terpandu*.
   - **Manual Terpandu (2 tahap)**: untuk printer non-duplex rumahan — Tahap 1 mencetak
     seluruh sisi depan, lalu menampilkan dialog panduan balik kertas sebelum melanjutkan
-    Tahap 2 sisi belakang tanpa merender ulang PDF. Opsi **Urutan sisi belakang terbalik**
-    (default aktif) menjaga kesesuaian tumpukan printer yang keluarannya menghadap ke atas,
-    termasuk menyisipkan sisi belakang kosong pada dokumen berhalaman ganjil agar pasangan
+    Tahap 2 sisi belakang tanpa merender ulang PDF. Secara default urutan sisi belakang
+    bersifat **Normal (1→akhir)** karena membalik seluruh tumpukan keluaran *face-up*
+    (printer inkjet standar) secara fisik mengembalikan Lembar 1 ke posisi ditarik duluan;
+    opsi **Terbalik (akhir→1)** tersedia untuk printer/baki *face-down* (laser) dan
+    otomatis menyisipkan sisi belakang kosong pada dokumen berhalaman ganjil agar pasangan
     halaman tidak bergeser.
   - **Sisi Depan / Ganjil saja** dan **Sisi Belakang / Genap saja** untuk cetak parsial.
 - **Bundel jilid (Signature)** pada Booklet: *Satu tumpukan* atau dibagi per bundel

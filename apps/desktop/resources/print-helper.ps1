@@ -30,7 +30,7 @@ public class OrigoPrint {
   var job=serializer.Deserialize<Job>(File.ReadAllText(Path.Combine(directory,"job.json")));
   if(job==null||job.pages==null||job.pages.Length==0||job.pages.Length>1024)throw new Exception("Invalid print manifest");
   foreach(var p in job.pages)if(Path.GetFileName(p.file)!=p.file||!p.file.EndsWith(".png")||p.width<=0||p.height<=0)throw new Exception("Invalid print page");
-  var options=job.options??new Options {layout="standard",duplex="one_sided",binding="left",gutterMm=0f,reverseBackPass=true,foldGuide=false,landscape=false};
+  var options=job.options??new Options {layout="standard",duplex="one_sided",binding="left",gutterMm=0f,reverseBackPass=false,foldGuide=false,landscape=false};
   if(String.IsNullOrEmpty(options.layout))options.layout="standard";
   if(String.IsNullOrEmpty(options.duplex))options.duplex="one_sided";
   if(String.IsNullOrEmpty(options.binding))options.binding="left";
@@ -245,14 +245,22 @@ public class OrigoPrint {
        if(cancelled())throw new Exception("Cetak dibatalkan; sebagian halaman sisi depan mungkin sudah masuk antrean.");
        if(pass2.Count>0) {
         string flipHint=isBooklet
-         ?"Balik tumpukan kertas pada TEPI PENDEK (atas-bawah) agar sisi belakang tidak terbalik."
-         :"Balik tumpukan kertas pada TEPI PANJANG (kiri-kanan seperti membalik halaman buku).";
+         ?"Balik seluruh tumpukan kertas sekaligus pada TEPI PENDEK (atas-bawah) agar sisi belakang tidak terbalik."
+         :"Balik seluruh tumpukan kertas sekaligus pada TEPI PANJANG (kiri-kanan seperti membalik buku).";
+        string firstBackSheet=options.reverseBackPass
+         ?String.Format("Lembar {0} (lembar terakhir)",pass1[pass1.Count-1].sheet)
+         :(isBooklet
+           ?String.Format("Lembar 1 ([{0} | {1}])",slotLabel(pass1[0].left),slotLabel(pass1[0].right))
+           :String.Format("Lembar 1 ({0})",slotLabel(pass1[0].left)));
         string orderHint=options.reverseBackPass
-         ?"Urutan sisi belakang sudah dibalik otomatis untuk printer yang keluarannya menghadap ke atas."
-         :"Urutan sisi belakang dicetak dari lembar pertama ke terakhir (tidak dibalik).";
+         ?String.Format("Pastikan {0} berada di posisi yang DITARIK DULUAN oleh printer (urutan sisi belakang terbalik).",firstBackSheet)
+         :String.Format("Pastikan {0} berada di posisi yang DITARIK DULUAN oleh printer (urutan sisi belakang normal 1→akhir).",firstBackSheet);
+        string oddHint=(!isBooklet&&pass2.Count<pass1.Count)
+         ?String.Format("\n4. Dokumen berhalaman ganjil: lembar terakhir ({0}) tidak perlu dicetak belakangnya (boleh disisihkan sebelum Tahap 2 atau biarkan tersisa di baki).",slotLabel(pass1[pass1.Count-1].left))
+         :"";
         string prompt=String.Format(
-         "Tahap 1 selesai ({0} sisi depan dikirim ke printer).\n\n1. Tunggu seluruh kertas selesai keluar.\n2. {1}\n3. {2}\n\nMasukkan kembali tumpukan kertas ke baki, lalu klik OK untuk mencetak Tahap 2 ({3} sisi belakang).",
-         pass1.Count,flipHint,orderHint,pass2.Count);
+         "Tahap 1 selesai ({0} sisi depan dikirim ke printer).\n\n1. Tunggu seluruh kertas selesai keluar.\n2. {1}\n3. {2}{3}\n\nMasukkan kembali tumpukan kertas ke baki, lalu klik OK untuk mencetak Tahap 2 ({4} sisi belakang).",
+         pass1.Count,flipHint,orderHint,oddHint,pass2.Count);
         var reply=MessageBox.Show(form,prompt,"Tahap 2: Balik Kertas - Origo",MessageBoxButtons.OKCancel,MessageBoxIcon.Information);
         if(reply!=DialogResult.OK)
          throw new Exception("Tahap 1 (sisi depan) sudah dikirim; Tahap 2 (sisi belakang) dibatalkan oleh pengguna.");

@@ -55,7 +55,7 @@ impl Default for PrintOptions {
             binding: BindingEdge::Left,
             signature: SignatureSize::WholeDocument,
             gutter_mm: 0.0,
-            reverse_back_pass: true,
+            reverse_back_pass: false,
             fold_guide: false,
         }
     }
@@ -561,15 +561,41 @@ mod tests {
             PrintOptions {
                 layout: PrintLayout::Standard,
                 duplex: DuplexMode::ManualGuided,
-                reverse_back_pass: false,
                 ..Default::default()
             },
         )?;
+        assert!(!forward_plan.options.reverse_back_pass);
         let (_, pass2_forward) = forward_plan.passes();
-        // Forward order omits the trailing blank sheet at the end.
+        // Default forward order omits the trailing blank sheet at the end and pairs 1/2, 3/4, 5/blank
+        // when the user flips a face-up stack like a book (sheet 1 feeds first).
         assert_eq!(
             pass2_forward.iter().map(|s| s.left).collect::<Vec<_>>(),
             vec![Some(1), Some(3)]
+        );
+
+        let booklet_manual = PrintPlan::with_options(
+            synthetic_snapshot(8)?,
+            "",
+            PrintOptions {
+                layout: PrintLayout::Booklet,
+                duplex: DuplexMode::ManualGuided,
+                ..Default::default()
+            },
+        )?;
+        let (b_pass1, b_pass2) = booklet_manual.passes();
+        assert_eq!(
+            b_pass1
+                .iter()
+                .map(|s| (s.left, s.right))
+                .collect::<Vec<_>>(),
+            vec![(Some(7), Some(0)), (Some(5), Some(2))]
+        );
+        assert_eq!(
+            b_pass2
+                .iter()
+                .map(|s| (s.left, s.right))
+                .collect::<Vec<_>>(),
+            vec![(Some(1), Some(6)), (Some(3), Some(4))]
         );
         Ok(())
     }
