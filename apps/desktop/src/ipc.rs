@@ -35,6 +35,7 @@ pub(super) enum LaunchIntent {
     PdfCombineQuick(Vec<PathBuf>),
     ImagesToPdfDialog(Vec<PathBuf>),
     ImagesToPdfQuick(Vec<PathBuf>),
+    JournalReview(Vec<PathBuf>),
 }
 
 impl LaunchIntent {
@@ -129,6 +130,7 @@ fn encode_intent(token: &str, intent: &LaunchIntent) -> Option<String> {
         LaunchIntent::PdfCombineQuick(paths) => ("pdf_combine_quick", encode_paths(paths)),
         LaunchIntent::ImagesToPdfDialog(paths) => ("images_dialog", encode_paths(paths)),
         LaunchIntent::ImagesToPdfQuick(paths) => ("images_quick", encode_paths(paths)),
+        LaunchIntent::JournalReview(paths) => ("journal_review", encode_paths(paths)),
     };
     let payload = serde_json::json!({
         "token": token,
@@ -189,6 +191,7 @@ fn decode_intent(line: &str, expected_token: &str) -> Option<LaunchIntent> {
         "pdf_combine_quick" if !paths.is_empty() => Some(LaunchIntent::PdfCombineQuick(paths)),
         "images_dialog" if !paths.is_empty() => Some(LaunchIntent::ImagesToPdfDialog(paths)),
         "images_quick" if !paths.is_empty() => Some(LaunchIntent::ImagesToPdfQuick(paths)),
+        "journal_review" if !paths.is_empty() => Some(LaunchIntent::JournalReview(paths)),
         _ => None,
     }
 }
@@ -352,6 +355,16 @@ mod tests {
         assert_eq!(
             rx.recv_timeout(Duration::from_secs(2)).ok(),
             Some(merge_intent)
+        );
+
+        let journal_intent = LaunchIntent::JournalReview(vec![
+            PathBuf::from("C:\\Papers"),
+            PathBuf::from("C:\\Papers\\a.pdf"),
+        ]);
+        assert!(try_forward_to_running(dir.path(), &journal_intent));
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(2)).ok(),
+            Some(journal_intent)
         );
 
         // Bad token must be rejected.

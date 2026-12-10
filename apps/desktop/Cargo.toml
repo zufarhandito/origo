@@ -21,6 +21,7 @@ pdf-application.workspace = true
 pdf-domain.workspace = true
 pdf-engine.workspace = true
 pdf-ocr.workspace = true
+pdf-journal.workspace = true
 pdf-platform.workspace = true
 qpdf-adapter.workspace = true
 [build-dependencies]

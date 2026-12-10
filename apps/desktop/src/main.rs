@@ -25,6 +25,7 @@ mod exporting;
 mod feedback;
 mod images_to_pdf;
 mod ipc;
+mod journal_review;
 mod local_state;
 mod ocr;
 mod outline;
@@ -223,6 +224,7 @@ fn parse_cli_args(
         PdfOcr,
         PdfCombineOrganize,
         PdfCombineQuick,
+        JournalReview,
     }
 
     let mut initial_pdf: Option<PathBuf> = None;
@@ -271,6 +273,9 @@ fn parse_cli_args(
             Some("--merge-pdf-quick-list") => {
                 Some((ManifestKind::PdfCombineQuick, "--merge-pdf-quick-list"))
             }
+            Some("--journal-review-list") => {
+                Some((ManifestKind::JournalReview, "--journal-review-list"))
+            }
             _ => None,
         } {
             collect_mode = None;
@@ -292,7 +297,7 @@ fn parse_cli_args(
             initial_pdf = Some(PathBuf::from(arg));
         } else {
             anyhow::bail!(
-                "Usage: pdf-studio [file.pdf] [--images-to-pdf <img...>] [--images-to-pdf-quick <img...>] [--images-to-pdf-list <file>] [--images-to-pdf-quick-list <file>] [--open-pdf-list <file>] [--pdf-compress-list <file>] [--pdf-split-list <file>] [--pdf-png-list <file>] [--pdf-ocr-list <file>] [--merge-pdf-list <file>] [--merge-pdf-quick-list <file>] [--delete-list] [--metrics diagnostics.json] [--state-dir directory]"
+                "Usage: pdf-studio [file.pdf] [--images-to-pdf <img...>] [--images-to-pdf-quick <img...>] [--images-to-pdf-list <file>] [--images-to-pdf-quick-list <file>] [--open-pdf-list <file>] [--pdf-compress-list <file>] [--pdf-split-list <file>] [--pdf-png-list <file>] [--pdf-ocr-list <file>] [--merge-pdf-list <file>] [--merge-pdf-quick-list <file>] [--journal-review-list <file>] [--delete-list] [--metrics diagnostics.json] [--state-dir directory]"
             );
         }
     }
@@ -344,6 +349,9 @@ fn parse_cli_args(
             }
             ManifestKind::PdfCombineQuick if !paths.is_empty() => {
                 initial = ipc::LaunchIntent::PdfCombineQuick(paths);
+            }
+            ManifestKind::JournalReview if !paths.is_empty() => {
+                initial = ipc::LaunchIntent::JournalReview(paths);
             }
             _ => {}
         }

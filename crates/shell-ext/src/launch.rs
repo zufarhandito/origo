@@ -26,6 +26,7 @@ pub enum ActionMode {
     PdfOcr,
     PdfCombineOrganize,
     PdfCombineQuick,
+    JournalReview,
 }
 
 impl ActionMode {
@@ -40,6 +41,7 @@ impl ActionMode {
             Self::PdfOcr => "--pdf-ocr-list",
             Self::PdfCombineOrganize => "--merge-pdf-list",
             Self::PdfCombineQuick => "--merge-pdf-quick-list",
+            Self::JournalReview => "--journal-review-list",
         }
     }
 }

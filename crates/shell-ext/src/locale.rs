@@ -136,6 +136,13 @@ pub fn pdf_combine_quick_title(lang: ShellLanguage, target_pdf_name: Option<&str
     }
 }
 
+pub fn journal_review_title(lang: ShellLanguage) -> &'static str {
+    match lang {
+        ShellLanguage::Indonesian => "Tinjau Kualitas Jurnal…",
+        ShellLanguage::English => "Review Journal Quality…",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -183,6 +190,14 @@ mod tests {
         assert_eq!(
             pdf_combine_quick_title(ShellLanguage::English, Some("Kontrak.pdf")),
             "Combine into \"Kontrak.pdf\""
+        );
+        assert_eq!(
+            journal_review_title(ShellLanguage::Indonesian),
+            "Tinjau Kualitas Jurnal…"
+        );
+        assert_eq!(
+            journal_review_title(ShellLanguage::English),
+            "Review Journal Quality…"
         );
     }
 }

@@ -50,6 +50,9 @@
             <desktop5:ItemType Type="*">
               <desktop5:Verb Id="OrigoRoot" Clsid="8F4B2C91-5D3A-4E12-9A7B-3C6E81F0D241" />
             </desktop5:ItemType>
+            <desktop5:ItemType Type="Directory">
+              <desktop5:Verb Id="OrigoRootDir" Clsid="8F4B2C91-5D3A-4E12-9A7B-3C6E81F0D241" />
+            </desktop5:ItemType>
           </desktop4:FileExplorerContextMenus>
         </desktop4:Extension>
         <com:Extension Category="windows.comServer">

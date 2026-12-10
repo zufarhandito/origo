@@ -39,6 +39,7 @@ const CLSID_ORIGO_PDF_PNG: GUID = GUID::from_u128(0x8F4B2C91_5D3A_4E12_9A7B_3C6E
 const CLSID_ORIGO_PDF_OCR: GUID = GUID::from_u128(0x8F4B2C91_5D3A_4E12_9A7B_3C6E81F0D248);
 const CLSID_ORIGO_PDF_COMBINE_ORG: GUID = GUID::from_u128(0x8F4B2C91_5D3A_4E12_9A7B_3C6E81F0D249);
 const CLSID_ORIGO_PDF_COMBINE_QUICK: GUID = GUID::from_u128(0x8F4B2C91_5D3A_4E12_9A7B_3C6E81F0D24A);
+const CLSID_ORIGO_JOURNAL_REVIEW: GUID = GUID::from_u128(0x8F4B2C91_5D3A_4E12_9A7B_3C6E81F0D24B);
 
 static MODULE_HANDLE: AtomicUsize = AtomicUsize::new(0);
 
@@ -124,6 +125,7 @@ fn matches_action_selection(mode: ActionMode, kind: &SelectionKind) -> bool {
             ActionMode::PdfCombineOrganize | ActionMode::PdfCombineQuick,
             SelectionKind::Pdfs(pdfs),
         ) => pdfs.len() >= 2,
+        (ActionMode::JournalReview, SelectionKind::Pdfs(_) | SelectionKind::Directories(_)) => true,
         _ => false,
     }
 }
@@ -156,7 +158,9 @@ impl IExplorerCommand_Impl for OrigoRootCommand_Impl {
             return Ok(ECS_ENABLED.0 as u32);
         };
         match selection::classify_paths(paths) {
-            SelectionKind::Images(_) | SelectionKind::Pdfs(_) => Ok(ECS_ENABLED.0 as u32),
+            SelectionKind::Images(_) | SelectionKind::Pdfs(_) | SelectionKind::Directories(_) => {
+                Ok(ECS_ENABLED.0 as u32)
+            }
             SelectionKind::Empty | SelectionKind::Unsupported => Ok(ECS_HIDDEN.0 as u32),
         }
     }
@@ -184,6 +188,7 @@ impl IExplorerCommand_Impl for OrigoRootCommand_Impl {
             ActionMode::PdfOcr,
             ActionMode::PdfCombineOrganize,
             ActionMode::PdfCombineQuick,
+            ActionMode::JournalReview,
         ];
         let commands: Vec<IExplorerCommand> = modes
             .into_iter()
@@ -234,6 +239,7 @@ impl IExplorerCommand_Impl for OrigoActionCommand_Impl {
                 }
                 _ => locale::pdf_combine_quick_title(lang, None),
             },
+            ActionMode::JournalReview => locale::journal_review_title(lang).to_owned(),
         };
         alloc_co_pwstr(&label)
     }
@@ -260,6 +266,7 @@ impl IExplorerCommand_Impl for OrigoActionCommand_Impl {
             ActionMode::PdfOcr => CLSID_ORIGO_PDF_OCR,
             ActionMode::PdfCombineOrganize => CLSID_ORIGO_PDF_COMBINE_ORG,
             ActionMode::PdfCombineQuick => CLSID_ORIGO_PDF_COMBINE_QUICK,
+            ActionMode::JournalReview => CLSID_ORIGO_JOURNAL_REVIEW,
         })
     }
 
@@ -288,7 +295,9 @@ impl IExplorerCommand_Impl for OrigoActionCommand_Impl {
             return Ok(());
         }
         let selected = match kind {
-            SelectionKind::Images(paths) | SelectionKind::Pdfs(paths) => paths,
+            SelectionKind::Images(paths)
+            | SelectionKind::Pdfs(paths)
+            | SelectionKind::Directories(paths) => paths,
             SelectionKind::Empty | SelectionKind::Unsupported => return Ok(()),
         };
         let Some(dir) = dll_directory() else {
@@ -497,8 +506,8 @@ mod tests {
                 let mut items: [Option<IExplorerCommand>; 12] = Default::default();
                 let mut fetched = 0u32;
                 let _ = enumerator.Next(&mut items, Some(&mut fetched));
-                assert_eq!(fetched, 9);
-                for slot in &items[..9] {
+                assert_eq!(fetched, 10);
+                for slot in &items[..10] {
                     assert!(slot.is_some());
                 }
             }
@@ -508,6 +517,7 @@ mod tests {
         let two_pdfs =
             SelectionKind::Pdfs(vec![PathBuf::from("C:\\a.pdf"), PathBuf::from("C:\\b.pdf")]);
         let imgs = SelectionKind::Images(vec![PathBuf::from("C:\\a.png")]);
+        let dirs = SelectionKind::Directories(vec![PathBuf::from("C:\\Papers")]);
 
         assert!(matches_action_selection(ActionMode::PdfOpen, &one_pdf));
         assert!(matches_action_selection(ActionMode::PdfCompress, &one_pdf));
@@ -540,6 +550,17 @@ mod tests {
             &imgs
         ));
         assert!(!matches_action_selection(ActionMode::PdfOpen, &imgs));
+        assert!(!matches_action_selection(ActionMode::JournalReview, &imgs));
+        assert!(matches_action_selection(
+            ActionMode::JournalReview,
+            &one_pdf
+        ));
+        assert!(matches_action_selection(
+            ActionMode::JournalReview,
+            &two_pdfs
+        ));
+        assert!(matches_action_selection(ActionMode::JournalReview, &dirs));
+        assert!(!matches_action_selection(ActionMode::PdfOpen, &dirs));
 
         assert_eq!(S_OK.0, 0);
     }

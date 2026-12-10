@@ -110,6 +110,7 @@ pub(super) struct WindowShell {
     pub(super) page_box: pdf_crop::PageBoxState,
     pub(super) meta_flatten: pdf_metadata_flatten::MetaFlattenState,
     pub(super) quick_export: pdf_quick_export::QuickExportState,
+    pub(super) journal: journal_review::JournalReviewState,
     pub(super) quick_capture_window: Option<gpui::AnyWindowHandle>,
     pub(super) pending_pdf_action: Option<ipc::PdfShellAction>,
     #[cfg(windows)]
@@ -225,6 +226,7 @@ impl WindowShell {
                 page_box: pdf_crop::PageBoxState::default(),
                 meta_flatten: pdf_metadata_flatten::MetaFlattenState::default(),
                 quick_export: pdf_quick_export::QuickExportState::default(),
+                journal: journal_review::JournalReviewState::new(window, cx),
                 quick_capture_window: None,
                 pending_pdf_action: None,
                 #[cfg(windows)]
@@ -234,6 +236,12 @@ impl WindowShell {
             cx.subscribe(&shell.tab_picker_input, |this, _, event, cx| {
                 if matches!(event, InputEvent::Change) {
                     this.tab_picker_selected = 0;
+                    cx.notify();
+                }
+            })
+            .detach();
+            cx.subscribe(&shell.journal.search_input, |_, _, event, cx| {
+                if matches!(event, InputEvent::Change) {
                     cx.notify();
                 }
             })
@@ -315,6 +323,14 @@ impl WindowShell {
                 ipc::LaunchIntent::ImagesToPdfQuick(paths) => {
                     shell.quick_convert_images_to_pdf(paths, cx);
                 }
+                ipc::LaunchIntent::JournalReview(paths) => {
+                    let weak = cx.weak_entity();
+                    window.defer(cx, move |window, cx| {
+                        let _ = weak.update(cx, |this, cx| {
+                            this.show_journal_review(paths, window, cx);
+                        });
+                    });
+                }
             }
             shell
         })
@@ -345,6 +361,9 @@ impl WindowShell {
             }
             ipc::LaunchIntent::ImagesToPdfQuick(paths) => {
                 self.quick_convert_images_to_pdf(paths, cx);
+            }
+            ipc::LaunchIntent::JournalReview(paths) => {
+                self.show_journal_review(paths, window, cx);
             }
         }
     }
@@ -491,6 +510,11 @@ impl WindowShell {
         json["compressSuccess"] = serde_json::json!(self.compress.success);
         json["compressBeforeBytes"] = serde_json::json!(self.compress.last_before_bytes);
         json["compressAfterBytes"] = serde_json::json!(self.compress.last_after_bytes);
+        json["journalReviewOpen"] = serde_json::json!(self.journal.open);
+        json["journalReviewCount"] = serde_json::json!(self.journal.reviews.len());
+        json["journalReviewScanning"] = serde_json::json!(self.journal.scanning);
+        json["journalReviewScimagoCount"] = serde_json::json!(self.journal.db_stats.scimago_count);
+        json["journalReviewSintaCount"] = serde_json::json!(self.journal.db_stats.sinta_count);
         json["sessions"] = serde_json::json!(sessions);
         let sequence = self.resources.metrics_sequence.clone();
         let number = sequence.fetch_add(1, Ordering::SeqCst) + 1;
@@ -781,6 +805,7 @@ impl WindowShell {
         }
         self.tab_picker_open = false;
         self.tab_picker_pairing = false;
+        self.journal.open = false;
         if self
             .split_view
             .as_ref()
@@ -1186,6 +1211,7 @@ enum MenuAction {
     CropPaper,
     FlattenPdf,
     EditMetadata,
+    JournalReview,
     PageNumbers,
     Watermark,
     EncryptPdf,
@@ -1253,6 +1279,7 @@ impl WindowShell {
             CropPaper => self.show_crop_paper_dialog(window, cx),
             FlattenPdf => self.show_flatten_pdf(window, cx),
             EditMetadata => self.show_metadata_editor(window, cx),
+            JournalReview => self.show_journal_review(Vec::new(), window, cx),
             ExportTxt => self.show_txt_export_dialog(window, cx),
             ExtractImages => self.show_extract_images_dialog(window, cx),
             EncryptPdf => self.show_encrypt_pdf(window, cx),
@@ -1366,7 +1393,7 @@ impl WindowShell {
         if matches!(action, ImagesToPdf) {
             return self.can_start_images_to_pdf(cx);
         }
-        if matches!(action, QuickCapture) {
+        if matches!(action, QuickCapture | JournalReview) {
             return !self.opening;
         }
         if matches!(action, EncryptPdf | DecryptPdf) {
@@ -2025,14 +2052,19 @@ impl Render for WindowShell {
                         ),
                 )
             })
-            .when(self.split_view.is_some(), |el| {
+            .when(self.journal.open, |el| {
+                el.child(self.render_journal_review(window, cx))
+            })
+            .when(!self.journal.open && self.split_view.is_some(), |el| {
                 el.child(self.render_comparison(window, cx))
             })
             .when_some(
-                session.clone().filter(|_| self.split_view.is_none()),
+                session
+                    .clone()
+                    .filter(|_| !self.journal.open && self.split_view.is_none()),
                 |el, s| el.child(div().flex_1().min_h_0().child(s)),
             )
-            .when(session.is_none(), |el| {
+            .when(!self.journal.open && session.is_none(), |el| {
                 let can_img_pdf = self.can_start_images_to_pdf(cx);
                 el.child(
                     div()
@@ -2095,6 +2127,21 @@ impl Render for WindowShell {
                                                         .on_click(cx.listener(
                                                             |this, _, window, cx| {
                                                                 this.open_quick_capture(window, cx);
+                                                            },
+                                                        )),
+                                                )
+                                                .child(
+                                                    Button::new("journal-review-empty")
+                                                        .icon(IconName::GraduationCap)
+                                                        .label("Tinjau Jurnal")
+                                                        .disabled(self.opening)
+                                                        .on_click(cx.listener(
+                                                            |this, _, window, cx| {
+                                                                this.show_journal_review(
+                                                                    Vec::new(),
+                                                                    window,
+                                                                    cx,
+                                                                );
                                                             },
                                                         )),
                                                 ),

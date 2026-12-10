@@ -4684,6 +4684,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "pdf-journal"
+version = "0.1.0"
+dependencies = [
+ "dunce",
+ "pdf-application",
+ "pdf-platform",
+ "regex",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "ureq",
+]
+
+[[package]]
 name = "pdf-ocr"
 version = "0.1.0"
 dependencies = [
@@ -4743,6 +4759,7 @@ dependencies = [
  "pdf-application",
  "pdf-domain",
  "pdf-engine",
+ "pdf-journal",
  "pdf-ocr",
  "pdf-platform",
  "qpdf-adapter",

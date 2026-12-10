@@ -8,6 +8,7 @@ pub enum SelectionKind {
     Empty,
     Images(Vec<PathBuf>),
     Pdfs(Vec<PathBuf>),
+    Directories(Vec<PathBuf>),
     Unsupported,
 }
 
@@ -32,6 +33,8 @@ pub fn classify_paths(paths: Vec<PathBuf>) -> SelectionKind {
         SelectionKind::Images(paths)
     } else if paths.iter().all(|p| is_supported_pdf(p)) {
         SelectionKind::Pdfs(paths)
+    } else if paths.iter().all(|p| p.is_dir()) {
+        SelectionKind::Directories(paths)
     } else {
         SelectionKind::Unsupported
     }
@@ -132,6 +135,12 @@ mod tests {
                 PathBuf::from("C:\\Docs\\b.png"),
             ]),
             SelectionKind::Unsupported
+        );
+
+        let dir = std::env::temp_dir();
+        assert_eq!(
+            classify_paths(vec![dir.clone()]),
+            SelectionKind::Directories(vec![dir])
         );
     }
 

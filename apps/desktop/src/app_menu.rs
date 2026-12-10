@@ -337,6 +337,11 @@ pub(super) fn menu_groups() -> Vec<MenuGroupSpec> {
                     icon: IconName::FileCog,
                     action: EditMetadata,
                 },
+                Action {
+                    title: "Tinjau Kualitas Jurnal…",
+                    icon: IconName::GraduationCap,
+                    action: JournalReview,
+                },
                 Separator,
                 Label("Optimasi & Ukuran"),
                 Action {
@@ -521,8 +526,8 @@ mod tests {
             | Find | Select | Clear | Sidebar | Panel | First | Previous | Next | Last
             | FitPage | FitWidth | Light | Dark | Organize | Import | Extract | Split | Png
             | ExportTxt | ExtractImages | ImagesToPdf | QuickCapture | Optimize | CompressPdf
-            | RedactPdf | CropPaper | FlattenPdf | EditMetadata | PageNumbers | Watermark
-            | EncryptPdf | DecryptPdf | Help | About => true,
+            | RedactPdf | CropPaper | FlattenPdf | EditMetadata | JournalReview | PageNumbers
+            | Watermark | EncryptPdf | DecryptPdf | Help | About => true,
             #[cfg(windows)]
             HideOcrTray | ShellIntegration | CheckUpdates => true,
         }
@@ -578,9 +583,9 @@ mod tests {
         }
 
         #[cfg(windows)]
-        let expected_count = 53;
+        let expected_count = 54;
         #[cfg(not(windows))]
-        let expected_count = 50;
+        let expected_count = 51;
         assert_eq!(seen.len(), expected_count);
     }
 

@@ -1,5 +1,32 @@
 # Pengujian Origo
 
+## Tinjau Kualitas Jurnal — SCImago Q1–Q4 & SINTA 1–6 (dev mode)
+
+Verifikasi dijalankan dalam mode pengembangan (`--locked --offline`, tanpa build release/installer):
+
+- `cargo fmt --all -- --check`,
+  `cargo clippy --workspace --all-targets --locked --offline -- -D warnings` (0 warning), dan
+  `cargo test --workspace --locked --offline` lulus seluruh rangkaian unit test workspace:
+  - `pdf-journal` (8 unit test): validasi checksum ISO-3297 ISSN dan penolakan rentang tahun,
+    ekstraksi DOI/ISSN/tahun/judul/jurnal halaman pertama, parser CSV SCImagoJR (`;` + desimal
+    koma), parser CSV SINTA fleksibel, penggabungan katalog SCImago+SINTA + cache fingerprint
+    SQLite, parser OpenAlex/Crossref & kesamaan judul, penemuan PDF folder rekursif/non-rekursif,
+    serta salin terfilter anti-overwrite.
+  - `origo-shell-ext` (5 unit test): klasifikasi `SelectionKind::Directories`, 10 subcommand
+    Explorer (`CLSID_ORIGO_JOURNAL_REVIEW`), label bahasa Indonesia/Inggris, dan manifest launcher
+    `--journal-review-list`.
+  - `pdf-studio` (44 unit test): roundtrip IPC `LaunchIntent::JournalReview` dan cakupan 54 aksi
+    menu aplikasi (`Alat > Tinjau Kualitas Jurnal…`).
+- Verifikasi UI end-to-end & inspeksi visual pada build dev `target/debug/pdf-studio.exe`
+  menggunakan `--journal-review-list` dengan 4 PDF uji + katalog SCImagoJR & SINTA:
+  - Cold-start folder memindai 4 PDF secara lokal dan menghapus manifest sementara (`--delete-list`).
+  - Impor CSV SCImagoJR (2 jurnal) dan SINTA (2 jurnal) lewat dialog native otomatis memindai ulang
+    dan memunculkan chip komposisi akurat: `Q1 (1)`, `Q2 (1)`, `SINTA 1–2 (2)`, `Belum terdeteksi (1)`.
+  - Inspeksi visual tangkapan layar mengonfirmasi lencana berwarna (`Q1` hijau, `Q2` biru + `S1`
+    ungu berdampingan, `S2` ungu), panel detail kanan lengkap (SJR, H-Index, DOI, ISSN, penerbit,
+    tautan SCImagoJR/SINTA), ekspor CSV berisi seluruh peringkat, tombol **Buka PDF di Origo**
+    membuka PDF ke tab dokumen, dan hash SHA-256 keempat PDF sumber tetap identik (read-only).
+
 ## Perapian menu aplikasi, dropdown toolbar, dan menu konteks tab (dev mode)
 
 Verifikasi dijalankan dalam mode pengembangan (`--locked --offline`, tanpa build release/installer):
