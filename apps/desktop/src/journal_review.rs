@@ -23,9 +23,8 @@ use pdf_journal::{
         DatabaseStats, MatchSource, PaperReview, Quartile, ReviewFilter, ReviewSort, ReviewSummary,
         SintaTier, filter_and_sort, format_issn_hyphen,
     },
-    online::download_scimago_csv,
     scanner::{MAX_DISCOVERED_PDFS, discover_pdfs, enrich_review_online, scan_single_pdf_offline},
-    store::JournalStore,
+    store::{BUNDLED_SCIMAGO_YEAR, JournalStore},
 };
 use std::{
     fs::OpenOptions,
@@ -223,9 +222,11 @@ impl WindowShell {
 
     fn refresh_journal_db_stats(&mut self, cx: &mut Context<Self>) {
         let dir = self.journal_store_dir();
-        let task = cx
-            .background_executor()
-            .spawn(async move { JournalStore::open(&dir).and_then(|store| store.stats()) });
+        let task = cx.background_executor().spawn(async move {
+            let mut store = JournalStore::open(&dir)?;
+            let _ = store.seed_bundled_scimago_if_empty()?;
+            store.stats()
+        });
         cx.spawn(async move |this, cx| {
             let stats = task.await;
             let _ = this.update(cx, |this, cx| {
@@ -348,10 +349,11 @@ impl WindowShell {
             let done_worker = done_counter.clone();
             let store_dir_worker = store_dir.clone();
             let worker = cx.background_executor().spawn(async move {
-                let store = match JournalStore::open(&store_dir_worker) {
+                let mut store = match JournalStore::open(&store_dir_worker) {
                     Ok(s) => s,
                     Err(e) => return Err(e.to_string()),
                 };
+                let _ = store.seed_bundled_scimago_if_empty();
                 for path in &pdfs {
                     if cancel_worker.load(Ordering::Relaxed) {
                         break;
@@ -586,46 +588,23 @@ impl WindowShell {
         .detach();
     }
 
-    fn prompt_download_scimago(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn restore_bundled_scimago_catalog(&mut self, cx: &mut Context<Self>) {
         if self.journal.is_busy() {
             return;
         }
-        let reply = window.prompt(
-            gpui::PromptLevel::Info,
-            "Unduh katalog SCImagoJR terbaru?",
-            Some(
-                "Origo akan mengunduh berkas CSV peringkat jurnal dari scimagojr.com (sekitar 8-15 MB) dan menyimpannya ke database lokal agar pengecekan Q1-Q4 dapat berjalan offline.",
-            ),
-            &["Unduh Sekarang", "Batal"],
-            cx,
-        );
-        cx.spawn(async move |this, cx| {
-            if reply.await == Ok(0) {
-                let _ = this.update(cx, |this, cx| {
-                    this.run_download_scimago(cx);
-                });
-            }
-        })
-        .detach();
-    }
-
-    fn run_download_scimago(&mut self, cx: &mut Context<Self>) {
         self.journal.cancel_active();
         let seq = self.journal.job_seq;
         self.journal.db_busy = true;
         self.journal.error = None;
-        self.journal.status_message =
-            Some("Mengunduh katalog SCImagoJR dari scimagojr.com…".into());
+        self.journal.status_message = Some(format!(
+            "Memuat katalog bawaan SCImagoJR {BUNDLED_SCIMAGO_YEAR}…"
+        ));
         cx.notify();
 
         let store_dir = self.journal_store_dir();
         let task = cx.background_executor().spawn(async move {
-            let csv = download_scimago_csv().map_err(|e| e.to_string())?;
-            let records = parse_scimago_csv(&csv, Some(2024)).map_err(|e| e.to_string())?;
             let mut store = JournalStore::open(&store_dir).map_err(|e| e.to_string())?;
-            let imported = store
-                .replace_scimago(&records, Some(2024))
-                .map_err(|e| e.to_string())?;
+            let imported = store.restore_bundled_scimago().map_err(|e| e.to_string())?;
             let stats = store.stats().map_err(|e| e.to_string())?;
             Ok::<(usize, DatabaseStats), String>((imported, stats))
         });
@@ -641,7 +620,7 @@ impl WindowShell {
                     Ok((imported, stats)) => {
                         this.journal.db_stats = stats;
                         this.journal.status_message = Some(format!(
-                            "Katalog SCImagoJR berhasil diunduh: {imported} jurnal tersimpan lokal."
+                            "Katalog bawaan SCImagoJR {BUNDLED_SCIMAGO_YEAR} aktif: {imported} jurnal tersimpan lokal."
                         ));
                         if !this.journal.inputs.is_empty() {
                             let inputs = this.journal.inputs.clone();
@@ -650,9 +629,7 @@ impl WindowShell {
                         }
                     }
                     Err(err) => {
-                        this.journal.error = Some(format!(
-                            "Gagal mengunduh SCImagoJR ({err}). Anda tetap dapat mengimpor file CSV SCImago secara manual."
-                        ));
+                        this.journal.error = Some(err);
                     }
                 }
                 cx.notify();
@@ -1136,14 +1113,26 @@ impl WindowShell {
                         .flex_wrap()
                         .gap_1()
                         .child(
-                            Button::new("journal-download-scimago")
+                            Button::new("journal-restore-bundled")
                                 .small()
-                                .icon(IconName::Download)
-                                .label("Unduh SCImagoJR…")
+                                .icon(IconName::Database)
+                                .label(format!("Bawaan ({BUNDLED_SCIMAGO_YEAR})"))
+                                .tooltip("Muat ulang katalog bawaan SCImagoJR 2025 secara offline")
                                 .disabled(busy)
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.prompt_download_scimago(window, cx);
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.restore_bundled_scimago_catalog(cx);
                                 })),
+                        )
+                        .child(
+                            Button::new("journal-open-scimago-download")
+                                .small()
+                                .ghost()
+                                .icon(IconName::ExternalLink)
+                                .label("Situs SCImagoJR")
+                                .tooltip("Buka scimagojr.com di browser untuk mengunduh CSV tahun terbaru")
+                                .on_click(|_, _, cx| {
+                                    cx.open_url("https://www.scimagojr.com/journalrank.php");
+                                }),
                         )
                         .child(
                             Button::new("journal-import-scimago")

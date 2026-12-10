@@ -4688,6 +4688,7 @@ name = "pdf-journal"
 version = "0.1.0"
 dependencies = [
  "dunce",
+ "flate2",
  "pdf-application",
  "pdf-platform",
  "regex",

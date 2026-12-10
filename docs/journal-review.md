@@ -20,7 +20,7 @@ Fitur **Tinjau Kualitas Jurnal** memungkinkan pengguna meninjau kualitas puluhan
 
 ## Fitur layar tinjauan
 
-- **Manajer Database**: unduh CSV SCImagoJR 1-klik atau impor manual CSV SCImagoJR (`;`/` ,` dengan desimal koma) dan CSV SINTA, lalu pindai ulang otomatis.
+- **Manajer Database (siap pakai offline)**: Origo membawa katalog bawaan **SCImagoJR 2025** terkompresi (~1,3 MiB, 32.193 jurnal) yang otomatis terisi ke SQLite saat pertama kali dipakai tanpa perlu mengunduh CSV manual. Pengguna tetap dapat memulihkan katalog bawaan (**Bawaan (2025)**), membuka **Situs SCImagoJR** di browser untuk mengunduh pembaruan tahun berikutnya, atau mengimpor CSV SCImagoJR / CSV SINTA secara manual.
 - **Filter, pencarian, dan pengurutan instan**: chip ringkasan komposisi (`Semua`, `Q1`, `Q2`, `Q3–Q4`, `SINTA 1–2`, `SINTA 3–6`, `Belum terdeteksi`), kotak pencarian (judul, jurnal, ISSN, DOI, nama file), dan urut berdasarkan `Peringkat`, `Sitasi`, `Tahun`, atau `Nama`.
 - **Panel detail & aksi cepat**: klik baris untuk melihat metrik lengkap, membuka PDF langsung di tab Origo (**Buka PDF di Origo**), menyorot file di Explorer (**Tampilkan di File Explorer**), atau membuka halaman pencarian SCImagoJR/SINTA di browser.
 - **Ekspor aman (no-overwrite)**: ekspor daftar terfilter ke **CSV** (UTF-8 BOM untuk Excel), tabel **Markdown**, atau **Salin Terfilter…** ke folder baru tanpa menimpa file/folder yang sudah ada.

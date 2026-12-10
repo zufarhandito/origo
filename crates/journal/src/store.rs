@@ -1,14 +1,19 @@
 //! Local SQLite catalog for SCImago (Q1-Q4), SINTA (S1-S6), and per-PDF fingerprint cache.
-use crate::model::{
-    DatabaseStats, JournalRecord, PaperReview, Quartile, SintaTier, normalize_title,
+use crate::{
+    importers::parse_scimago_csv,
+    model::{DatabaseStats, JournalRecord, PaperReview, Quartile, SintaTier, normalize_title},
 };
+use flate2::read::GzDecoder;
 use rusqlite::{Connection, OptionalExtension, params};
 use std::{
+    io::Read as _,
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
 
 const DB_FILENAME: &str = "journal-quality.sqlite";
+pub const BUNDLED_SCIMAGO_YEAR: u16 = 2025;
+const BUNDLED_SCIMAGO_CSV_GZ: &[u8] = include_bytes!("../data/scimagojr-2025.csv.gz");
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -487,6 +492,26 @@ impl JournalStore {
         self.conn.execute("DELETE FROM paper_cache", [])?;
         Ok(())
     }
+
+    /// Populate the local SCImagoJR table from the bundled compressed 2025 catalog
+    /// if the table is currently empty. Zero network calls, instant offline readiness.
+    pub fn seed_bundled_scimago_if_empty(&mut self) -> Result<Option<usize>, StoreError> {
+        if self.stats()?.scimago_count > 0 {
+            return Ok(None);
+        }
+        let count = self.restore_bundled_scimago()?;
+        Ok(Some(count))
+    }
+
+    /// Replace the local SCImagoJR table with the bundled compressed 2025 catalog.
+    pub fn restore_bundled_scimago(&mut self) -> Result<usize, StoreError> {
+        let mut decoder = GzDecoder::new(BUNDLED_SCIMAGO_CSV_GZ);
+        let mut csv = String::new();
+        decoder.read_to_string(&mut csv)?;
+        let records = parse_scimago_csv(&csv, Some(BUNDLED_SCIMAGO_YEAR))
+            .map_err(|e| StoreError::Io(std::io::Error::new(std::io::ErrorKind::InvalidData, e)))?;
+        self.replace_scimago(&records, Some(BUNDLED_SCIMAGO_YEAR))
+    }
 }
 
 #[cfg(test)]
@@ -559,6 +584,25 @@ TELKOMNIKA,1693-6930,2302-9293,SINTA 1,UAD,2024\n",
         );
         // Changed fingerprint must miss cache.
         assert!(store.get_cached_review(&pdf, 101, 999)?.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn seeds_bundled_scimago_2025_catalog_and_finds_real_journals()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let mut store = JournalStore::open(dir.path())?;
+        let seeded = store.seed_bundled_scimago_if_empty()?;
+        assert!(seeded.is_some_and(|n| n > 30_000));
+        // Second call must be a no-op since catalog is already populated.
+        assert_eq!(store.seed_bundled_scimago_if_empty()?, None);
+
+        let stats = store.stats()?;
+        assert!(stats.scimago_count > 30_000);
+        assert_eq!(stats.scimago_year, Some(BUNDLED_SCIMAGO_YEAR));
+
+        let nature = store.lookup_merged(&["00280836".into()], None)?;
+        assert!(nature.is_some_and(|(rec, by_issn)| by_issn && rec.quartile == Some(Quartile::Q1)));
         Ok(())
     }
 }
