@@ -27,6 +27,46 @@ Verifikasi dijalankan dalam mode pengembangan (`--locked --offline`, tanpa build
     tautan SCImagoJR/SINTA), ekspor CSV berisi seluruh peringkat, tombol **Buka PDF di Origo**
     membuka PDF ke tab dokumen, dan hash SHA-256 keempat PDF sumber tetap identik (read-only).
 
+## Cetak buku (Booklet), Bundel Signature, Margin Jilid, dan Auto/Manual Duplex (dev mode)
+
+Verifikasi dijalankan dalam mode pengembangan (`--locked --offline`, tanpa build release/installer):
+
+- `cargo fmt --all -- --check`,
+  `cargo clippy --workspace --all-targets --locked --offline -- -D warnings` (0 warning),
+  `cargo test -p pdf-application -p pdf-studio --locked --offline` lulus seluruh **44 unit test**
+  `pdf-application` (termasuk 5 unit test baru `printing::tests` untuk *booklet imposition* 8
+  halaman, padding halaman kosong & *binding* kanan, pengelompokan *signature* buku tebal 20
+  halaman, penyelarasan *manual duplex* terbalik pada jumlah halaman ganjil, dan validasi
+  *gutter*/*signature*) serta **44 unit test** `pdf-studio`.
+- `pdf-smoke.exe --outline-print-smoke` lulus (`PASS outline/print`).
+- `scripts/printing-ui-smoke.ps1 -Profile debug -ExecutablePath target/debug/pdf-studio.exe`
+  lulus seluruh **5 kasus** regresi cetak standar.
+- Verifikasi end-to-end dan inspeksi visual mode **Booklet + Margin jilid 5 mm** pada PDF 4
+  halaman melalui **Microsoft Print to PDF** lulus (`PASS booklet print verification`, bukti
+  lokal di `.research/booklet-print-ui-eabf2876cdfb42ed836052baa7ec3d09`): dialog Cetak,
+  pratinjau *Landscape* penuh sisi Depan `[Hal. 4 | Hal. 1]` & Belakang `[Hal. 2 | Hal. 3]`
+  dengan garis lipatan tepat di tengah dan *gutter* 5 mm, serta buka ulang `Booklet.pdf` (2
+  halaman *Landscape*, hash PDF sumber tetap identik). Cetak pada printer fisik auto-duplex dan
+  manual duplex tetap menjadi gate uji perangkat fisik.
+
+## Persistensi Tampilan kedua PDF ini saat pindah tab (dev mode)
+
+Verifikasi dijalankan dalam mode pengembangan (`--locked --offline`, tanpa build release/installer):
+
+- `cargo fmt --all -- --check`,
+  `cargo clippy --workspace --all-targets --locked --offline -- -D warnings` (0 warning), dan
+  `cargo test -p pdf-studio --locked --offline` lulus seluruh **44 unit test** (termasuk unit test
+  baru `shell::split_view::tests::switching_tabs_parks_same_document_split_and_clears_cross_document_comparison`).
+- `scripts/same-document-ui-smoke.ps1 -Profile debug -ExecutablePath target/debug/pdf-studio.exe`
+  lulus seluruh **10 kasus**, termasuk kasus baru
+  `dual-view-persists-across-tab-switch-and-releases-hidden-cache` (berpindah ke tab lain melepas
+  seluruh cache/GPU tersembunyi `inactiveCacheBytes == 0` / `inactiveGpuImages == 0`, lalu kembali
+  ke tab asal memulihkan kedua panel, fokus panel kanan, posisi baca, zoom, dan hasil pencarian;
+  bukti lokal di `.research/same-document-ui-d6a6a88a2dcb4aef905818b7d715c2f1`).
+- `scripts/comparison-ui-smoke.ps1 -Profile debug` lulus seluruh **10 kasus** tanpa regresi pada
+  perbandingan dua PDF lintas tab (bukti lokal di
+  `.research/comparison-ui-30a9cab065f34eebb42992f9a26f0a30`).
+
 ## Perapian menu aplikasi, dropdown toolbar, dan menu konteks tab (dev mode)
 
 Verifikasi dijalankan dalam mode pengembangan (`--locked --offline`, tanpa build release/installer):

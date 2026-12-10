@@ -55,6 +55,16 @@ try {
     Focus 'kanan';Invoke 'Cari teks';$input=In-Pane 'kanan' 'Cari dalam PDF';$input.SetFocus();$input.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('second line')
     $null=Wait-State {param($s) $s.searchMatches -eq 4 -and -not $s.searchRunning -and ($s.sessions|Where-Object viewId -eq $left).searchMatches -eq 1}
     Pass 'one-model-two-independent-reading-and-search-states'
+    Picker 'Buka PDF';Fill-Picker $b
+    $null=Wait-State {param($s) $s.tabCount -eq 2 -and -not $s.splitView -and $s.visibleViewIds.Count -eq 1 -and $s.inactiveCacheBytes -eq 0 -and $s.inactiveGpuImages -eq 0}
+    Switch-Tab 'A.pdf'
+    $null=Wait-State {param($s) $s.tabCount -eq 2 -and $s.splitView -and $s.visibleViewIds.Count -eq 2 -and $s.visibleTabIds.Count -eq 1 -and $s.viewId -eq $right -and $s.activePage -eq 1 -and $s.zoomPercent -eq 150 -and $s.searchMatches -eq 4 -and ($s.sessions|Where-Object viewId -eq $left).activePage -eq 2 -and ($s.sessions|Where-Object viewId -eq $left).searchMatches -eq 1}
+    $null=Find 'Panel PDF: A.pdf (kiri)';$null=Find 'Panel PDF: A.pdf (kanan)'
+    Switch-Tab 'B.pdf'
+    $null=Wait-State {param($s) -not $s.splitView -and $s.visibleViewIds.Count -eq 1}
+    Invoke 'Tutup tab: B.pdf'
+    $null=Wait-State {param($s) $s.tabCount -eq 1 -and $s.splitView -and $s.visibleViewIds.Count -eq 2 -and $s.viewId -eq $right -and $s.activePage -eq 1 -and $s.zoomPercent -eq 150}
+    Pass 'dual-view-persists-across-tab-switch-and-releases-hidden-cache'
     Select-Text 'kiri'
     $s=Read-Metrics;if(($s.sessions|Where-Object viewId -eq $right).selectedChars -ne 0){throw 'Text selection leaked into other view'}
     Select-Text 'kanan'
@@ -75,7 +85,7 @@ try {
     $null=Wait-State {param($s) -not ($s.sessions|Where-Object searchRunning) -and @($s.sessions|Where-Object {$_.searchScannedPages -ne 12}).Count -eq 0}
     Pass 'imports-from-both-views-have-unique-sources-and-refresh-search'
     Focus 'kanan'
-    Menu-Action 'Alat' 'Ekspor PNG…';$null=Find 'Ekspor PNG';Invoke 'Batal'
+    Menu-Action 'Alat' 'Ekspor Gambar (PNG / JPEG)…';$null=Find 'Ekspor Gambar (PNG / JPEG)';Invoke 'Batal'
     Menu-Action 'Alat' 'Split PDF…';$null=Find 'Split PDF';Invoke 'Batal'
     $null=Wait-State {param($s) $s.viewId -eq $right -and $s.splitView -and -not $s.exporting}
     Pass 'png-and-split-dialogs-from-secondary-share-document-actor'

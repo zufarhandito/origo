@@ -41,6 +41,7 @@ pub(super) struct Tab {
     pub(super) session: Option<Entity<DocumentSession>>,
     pub(super) secondary: Option<Entity<DocumentSession>>,
     pub(super) preferred_secondary: bool,
+    pub(super) dual_split: Option<split_view::SplitView>,
 }
 pub(super) struct CloseBatch {
     ids: Vec<TabId>,
@@ -678,6 +679,7 @@ impl WindowShell {
                 session: None,
                 secondary: None,
                 preferred_secondary: false,
+                dual_split: None,
             });
             jobs.push((id, path));
         }
@@ -799,6 +801,16 @@ impl WindowShell {
         .detach();
         cx.notify();
     }
+    pub(super) fn park_same_document_split(&mut self) {
+        if let Some(mut split) = self.split_view.take()
+            && split.is_same_document()
+        {
+            split.dragging = false;
+            if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == split.ids[0]) {
+                tab.dual_split = Some(split);
+            }
+        }
+    }
     pub(super) fn activate(&mut self, id: TabId, cx: &mut Context<Self>) {
         if !self.tabs.iter().any(|t| t.id == id && t.session.is_some()) {
             return;
@@ -806,12 +818,32 @@ impl WindowShell {
         self.tab_picker_open = false;
         self.tab_picker_pairing = false;
         self.journal.open = false;
-        if self
-            .split_view
-            .as_ref()
-            .is_some_and(|s| !s.ids.contains(&id))
+        if let Some(ids) = self.split_view.as_ref().map(|s| s.ids) {
+            match split_view::split_switch_action(ids, id) {
+                split_view::SplitSwitchAction::Keep => {}
+                split_view::SplitSwitchAction::ParkSameDocument => self.park_same_document_split(),
+                split_view::SplitSwitchAction::ClearCrossDocument => self.split_view = None,
+            }
+        }
+        if self.split_view.is_none()
+            && let Some(mut saved) = self
+                .tabs
+                .iter_mut()
+                .find(|t| t.id == id)
+                .and_then(|t| t.dual_split.take())
         {
-            self.split_view = None;
+            let ready = self.tabs.iter().find(|t| t.id == id).is_some_and(|t| {
+                t.session
+                    .as_ref()
+                    .is_some_and(|s| s.read(cx).workspace.is_some())
+                    && t.secondary
+                        .as_ref()
+                        .is_some_and(|s| s.read(cx).workspace.is_some())
+            });
+            if ready {
+                saved.dragging = false;
+                self.split_view = Some(saved);
+            }
         }
         self.active = Some(id);
         self.sync_visible_sessions(cx);
@@ -908,7 +940,15 @@ impl WindowShell {
     fn cancel_close(&mut self, cx: &mut Context<Self>) {
         let batch = self.close.take();
         let previous = batch.as_ref().and_then(|b| b.previous);
-        self.split_view = batch.and_then(|b| b.previous_split);
+        self.park_same_document_split();
+        if let Some(previous_split) = batch.and_then(|b| b.previous_split) {
+            if previous_split.is_same_document()
+                && let Some(tab) = self.tabs.iter_mut().find(|t| t.id == previous_split.ids[0])
+            {
+                tab.dual_split = None;
+            }
+            self.split_view = Some(previous_split);
+        }
         self.resources.closing.store(false, Ordering::SeqCst);
         let mut prompt = false;
         for tab in &self.tabs {

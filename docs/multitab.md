@@ -268,9 +268,14 @@ nama tab dan history; nama output dilaporkan pada hasil ekspor.
   berpindah ke indeks terdekat yang masih ada. Rescan akibat edit tidak melompat ke
   hasil pertama; Enter/F3 tetap dapat menavigasi hasil pencarian.
 - **Tutup tampilan** (× pada header panel) menyisakan panel lain tanpa menutup PDF.
-  **Tampilan tunggal** menyisakan panel yang dipilih. State tampilan tersembunyi
-  disimpan tanpa cache raster/teks/GPU; membuka tampilan kedua memakainya lagi.
-  Tab ×/Ctrl+W tetap menutup dokumen, dengan satu guard bersama untuk edit/ekspor.
+  **Tampilan tunggal** dan **Keluar tampilan berdampingan** menyisakan panel yang
+  dipilih dan menghentikan mode dua tampilan tab tersebut. Berpindah ke tab lain
+  memarkir layout dua tampilan milik tab asal sambil melepas seluruh cache raster,
+  teks, dan GPU tersembunyi, lalu memulihkannya otomatis (beserta panel aktif,
+  posisi baca, zoom, pencarian, dan lebar pembagi) saat kembali ke tab tersebut.
+  State tampilan tersembunyi tetap tanpa cache raster/teks/GPU; membuka tampilan
+  kedua memakainya lagi. Tab ×/Ctrl+W tetap menutup dokumen, dengan satu guard
+  bersama untuk edit/ekspor.
 - Ekspor/PNG/Split PDF dan receipt tetap dimiliki dokumen. Save As dari panel kanan
   tetap selesai dan menandai model bersama clean setelah panel kiri ditutup.
   Menutup tampilan tidak membatalkan pekerjaan dokumen. Duplicate Open memfokuskan

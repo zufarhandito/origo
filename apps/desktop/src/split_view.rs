@@ -8,7 +8,7 @@ use gpui::component::dock::{
 use gpui::{EventEmitter, Focusable};
 
 #[derive(Clone)]
-pub(super) struct SplitView {
+pub(crate) struct SplitView {
     pub ids: [TabId; 2],
     pub views: [ViewId; 2],
     area: Entity<DockArea>,
@@ -17,6 +17,29 @@ pub(super) struct SplitView {
     pub(super) origin_x: f32,
     pub(super) divider_x: Option<f32>,
     pub(super) dragging: bool,
+}
+
+impl SplitView {
+    pub(super) fn is_same_document(&self) -> bool {
+        self.ids[0] == self.ids[1]
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SplitSwitchAction {
+    Keep,
+    ParkSameDocument,
+    ClearCrossDocument,
+}
+
+pub(super) fn split_switch_action(ids: [TabId; 2], target: TabId) -> SplitSwitchAction {
+    if ids.contains(&target) {
+        SplitSwitchAction::Keep
+    } else if ids[0] == ids[1] {
+        SplitSwitchAction::ParkSameDocument
+    } else {
+        SplitSwitchAction::ClearCrossDocument
+    }
 }
 
 struct PdfPane {
@@ -267,6 +290,16 @@ impl WindowShell {
             area.set_center(layout, window, cx);
             area.set_locked(true, window, cx);
         });
+        if self
+            .split_view
+            .as_ref()
+            .is_some_and(|s| s.is_same_document() && s.ids[0] != left && s.ids[0] != right)
+        {
+            self.park_same_document_split();
+        }
+        if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == left) {
+            tab.dual_split = None;
+        }
         self.split_view = Some(SplitView {
             ids: [left, right],
             views: [views[0], views[1]],
@@ -296,6 +329,11 @@ impl WindowShell {
             return;
         }
         self.split_view = None;
+        if let Some(id) = self.active
+            && let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id)
+        {
+            tab.dual_split = None;
+        }
         self.resources
             .organizer_drawer
             .store(false, Ordering::SeqCst);
@@ -671,5 +709,23 @@ mod tests {
         assert_eq!(clamp_left(640., 500.), Some(320.));
         assert_eq!(clamp_left(0., 0.), None);
         assert_eq!(clamp_left(860., f32::NAN), None);
+    }
+
+    #[test]
+    fn switching_tabs_parks_same_document_split_and_clears_cross_document_comparison() {
+        let a = TabId(1);
+        let b = TabId(2);
+        let c = TabId(3);
+        assert_eq!(split_switch_action([a, a], a), SplitSwitchAction::Keep);
+        assert_eq!(
+            split_switch_action([a, a], b),
+            SplitSwitchAction::ParkSameDocument
+        );
+        assert_eq!(split_switch_action([a, b], a), SplitSwitchAction::Keep);
+        assert_eq!(split_switch_action([a, b], b), SplitSwitchAction::Keep);
+        assert_eq!(
+            split_switch_action([a, b], c),
+            SplitSwitchAction::ClearCrossDocument
+        );
     }
 }

@@ -258,6 +258,7 @@ impl WindowShell {
             session: None,
             secondary: None,
             preferred_secondary: false,
+            dual_split: None,
         });
         self.resources
             .tab_count
