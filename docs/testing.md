@@ -1,5 +1,26 @@
 # Pengujian Origo
 
+## Rilis Origo Preview 0.1.9 (jembatan lokal aktif + staging GitHub Releases)
+
+Dibangun dari commit `696e9e3` (`main`) mencakup fitur **Tinjau Kualitas Jurnal (SCImago Q1–Q4 & SINTA 1–6)**, **Cetak Buku (Booklet) + Signature + Gutter + Auto/Manual Duplex**, **Menu Aplikasi & Toolbar Terkategori**, serta perbaikan **Persistensi Tampilan Kedua PDF Ini saat pindah tab**:
+
+- Verifikasi pra-rilis lulus penuh:
+  - `cargo fmt --all -- --check`
+  - `cargo clippy --workspace --all-targets --locked --offline -- -D warnings` (0 warning)
+  - `cargo test --workspace --locked --offline` (`5 origo-shell-ext`, `44 pdf-application`,
+    `14 pdf-domain`, `2 pdf-engine`, `8 pdf-journal`, `5 pdf-ocr`, `11 pdf-platform`,
+    `44 pdf-studio`, `28 qpdf-adapter`)
+  - `cargo build --locked --offline --release -p pdf-studio -p origo-shell-ext`
+- Pengemasan Velopack + audit `verify-portable.ps1` (sidecar QPDF/PDFium/Tesseract, checksum, PE imports) lulus pada 2 target:
+  - **Jembatan migrasi lokal (`dist/origo-preview`)** dengan `origo-update-feed.txt` baru menunjuk ke `https://github.com/zufarhandito/origo` (aktif untuk instalasi lokal `0.1.8` → `0.1.9`):
+    - `Origo.Preview-0.1.9-preview-full.nupkg` — 47.36 MiB, SHA-256 `2FB275E11F31AD1E18418357974A6AEC5B0BEE16B86BF89BCCF5B4686CE98C44`
+    - `Origo.Preview-0.1.9-preview-delta.nupkg` — 6.86 MiB (85.5% lebih kecil; 7 file dipatch, 1192 tidak berubah), SHA-256 `8393EB830375641C794E6D3BB91998787755786F10372A4B65251CB4D7B4D525`
+    - `Origo.Preview-preview-Setup.exe` — 54.58 MiB, SHA-256 `6D7090DCE7DDFF3814B86901F3DCAB6F7DC29C8232649B9B6F7A2F14421DB2F6`
+  - **Staging GitHub Releases (`dist/origo-preview-github`)** dengan feed `https://github.com/zufarhandito/origo` (siap diunggah ke `v0.1.9-preview`; **belum diunggah/diterbitkan ke GitHub Releases** karena `GITHUB_TOKEN` / `gh auth` belum tersedia pada sesi ini):
+    - `Origo.Preview-0.1.9-preview-full.nupkg` — 47.36 MiB, SHA-256 `CD18DFB072BF1FD5B8FAD204EBA9F22EA8BDE1CCFFB27FB3F4565E4DCC35D0B1`
+    - `Origo.Preview-preview-Setup.exe` — 54.58 MiB, SHA-256 `EDB2A0BF9B7F1FE2E4F1780B76311572A66F260064EED0D76C43B1205C76AE50`
+    - `releases.preview.json` & `RELEASES-preview` hadir.
+
 ## Tinjau Kualitas Jurnal — SCImago Q1–Q4 & SINTA 1–6 (dev mode)
 
 Verifikasi dijalankan dalam mode pengembangan (`--locked --offline`, tanpa build release/installer):
