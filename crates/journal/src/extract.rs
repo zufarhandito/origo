@@ -92,10 +92,23 @@ fn clean_doi(raw: &str) -> Option<String> {
 
 fn looks_like_journal_line(line: &str) -> bool {
     let lower = line.to_ascii_lowercase();
-    if lower.len() < 8 || lower.len() > 140 {
+    if lower.len() < 8 || lower.len() > 160 {
         return false;
     }
-    if lower.contains("http://") || lower.contains("https://") || lower.contains('@') {
+    if lower.contains("http://")
+        || lower.contains("https://")
+        || lower.contains('@')
+        || lower.contains('©')
+        || lower.contains("copyright")
+        || lower.contains("the author(s)")
+        || lower.contains("under exclusive licence")
+        || lower.contains("under exclusive license")
+        || lower.contains("school of ")
+        || lower.contains("department of ")
+        || lower.contains("faculty of ")
+        || lower.contains("university")
+        || lower.contains("institute of technology")
+    {
         return false;
     }
     [
@@ -105,16 +118,14 @@ fn looks_like_journal_line(line: &str) -> bool {
         "transactions on",
         "ieee ",
         "acm ",
-        "elsevier",
-        "springer",
-        "nature ",
-        "science ",
         "proceedings of",
         "letters",
         "review of",
         "annals of",
         "bulletin of",
         "applied ",
+        "expert systems",
+        "empirical software",
     ]
     .iter()
     .any(|kw| lower.contains(kw))
@@ -122,11 +133,26 @@ fn looks_like_journal_line(line: &str) -> bool {
 
 fn strip_journal_decorations(line: &str) -> String {
     let mut s = line.trim().to_owned();
-    for sep in [" | ", " · ", " — ", " - Vol", ", Vol.", " Vol.", " Volume "] {
-        if let Some(pos) = s.find(sep)
+    // Strip leading page/article numbers (e.g. "4624 IEEE TRANSACTIONS ON SOFTWARE ENGINEERING").
+    if let Some(first_space) = s.find(' ') {
+        let head = s[..first_space].trim();
+        if !head.is_empty()
+            && head.len() <= 6
+            && head.bytes().all(|b| b.is_ascii_digit())
+            && s[first_space + 1..].trim().len() >= 8
+        {
+            s = s[first_space + 1..].trim().to_owned();
+        }
+    }
+    let lower = s.to_ascii_lowercase();
+    for sep in [
+        " | ", " · ", " — ", " - vol", ", vol.", ", vol ", " vol.", " volume ", ", no.", ", issue ",
+    ] {
+        if let Some(pos) = lower.find(sep)
             && pos >= 8
         {
             s.truncate(pos);
+            break;
         }
     }
     s.trim_matches(|c: char| c.is_whitespace() || matches!(c, '|' | '-' | ',' | ':' | '.'))
@@ -252,7 +278,7 @@ pub fn extract_signals(page_text: &str) -> ExtractedSignals {
         signals.year_guess = best_year;
     }
 
-    for &line in lines.iter().take(12) {
+    for &line in lines.iter().take(28) {
         if looks_like_journal_line(line) {
             let cleaned = strip_journal_decorations(line);
             if cleaned.len() >= 8 {
@@ -321,5 +347,27 @@ Abstract — This paper presents a graph neural architecture...";
             sig.title_guess.as_deref(),
             Some("Graph Neural Networks for Indonesian Document Classification")
         );
+    }
+
+    #[test]
+    fn strips_leading_ieee_page_number_and_ignores_affiliation_or_copyright_lines() {
+        let ieee = "\
+4624 IEEE TRANSACTIONS ON SOFTWARE ENGINEERING, VOL. 49, NO. 10, OCTOBER 2023
+Multi-Misconfiguration Diagnosis via Identifying Correlated Configuration Parameters
+1School of Computer Science and Engineering, Example University
+© The Author(s), under exclusive licence to Springer Nature 2023";
+        let sig = extract_signals(ieee);
+        assert_eq!(
+            sig.journal_guess.as_deref(),
+            Some("IEEE TRANSACTIONS ON SOFTWARE ENGINEERING")
+        );
+        assert_eq!(sig.year_guess, Some(2023));
+
+        let non_journal = "\
+1School of Computer Science and Engineering
+© The Author(s), under exclusive licence to Springer Nature 2022
+Upstream bug management in Linux distributions";
+        let sig2 = extract_signals(non_journal);
+        assert_eq!(sig2.journal_guess, None);
     }
 }

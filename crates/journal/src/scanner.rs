@@ -141,19 +141,20 @@ pub fn scan_single_pdf_offline<E: TextExtractor>(
         return cached;
     }
 
-    let request = TextRequest {
-        path: path.to_path_buf(),
-        page_index: 0,
-        fingerprint: fp,
-    };
-    let page_text = match extractor.extract_text(&request) {
-        Ok(page) => page
-            .chars
-            .into_iter()
-            .map(|c| c.unicode)
-            .collect::<String>(),
-        Err(_) => String::new(),
-    };
+    let mut page_text = String::new();
+    for page_index in 0..2u16 {
+        let request = TextRequest {
+            path: path.to_path_buf(),
+            page_index,
+            fingerprint: fp,
+        };
+        if let Ok(page) = extractor.extract_text(&request) {
+            if !page_text.is_empty() {
+                page_text.push('\n');
+            }
+            page_text.extend(page.chars.into_iter().map(|c| c.unicode));
+        }
+    }
 
     let signals = extract_signals(&page_text);
     let title = signals.title_guess.unwrap_or(fallback_title);
