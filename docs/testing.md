@@ -1,5 +1,22 @@
 # Pengujian Origo
 
+## Rilis Origo Preview 0.1.10 (staging GitHub Releases siap unggah)
+
+Dibangun dari commit `c1bb911` (`main`) mencakup **katalog SCImagoJR 2025 bawaan** (32.193 jurnal terkompresi ~1,30 MiB, auto-seed offline bebas 403), **redesain UI/UX Tinjau Kualitas Jurnal** (header ringkas, chip filter bertitik warna, banner panduan *Lengkapi Online*, kartu metrik 2×2), **ekstraksi offline halaman 1–2 & header IEEE/Springer**, serta perbaikan **Simpan Sebagai (Save As) pada PDF bertag aksesibilitas (`/StructTreeRoot`)** dengan konfirmasi *"Simpan tanpa tag"*:
+
+- Verifikasi pra-rilis lulus penuh:
+  - `cargo fmt --all -- --check`
+  - `cargo clippy --workspace --all-targets --locked --offline -- -D warnings` (0 warning)
+  - `cargo test --workspace --locked --offline` (`5 origo-shell-ext`, `44 pdf-application`,
+    `14 pdf-domain`, `2 pdf-engine`, `10 pdf-journal`, `5 pdf-ocr`, `11 pdf-platform`,
+    `44 pdf-studio`, `29 qpdf-adapter`)
+  - `cargo build --locked --offline --release -p pdf-studio -p origo-shell-ext`
+- Pengemasan Velopack + audit `verify-portable.ps1` di `dist/origo-preview-github` (feed tertanam `https://github.com/zufarhandito/origo`; **belum diunggah ke GitHub Releases** karena `GITHUB_TOKEN` / `gh auth` belum tersedia pada sesi ini):
+  - `Origo.Preview-0.1.10-preview-full.nupkg` — 48.69 MiB, SHA-256 `5E7002A935F6A96233584101CBAA11B80DBBC06A533B9F010330741984D65076`
+  - `Origo.Preview-0.1.10-preview-delta.nupkg` — 7.73 MiB (84.1% lebih kecil dari full; delta `0.1.9 -> 0.1.10`: 5 file dipatch, 1194 tidak berubah), SHA-256 `7E566001FE29B840746A73CB63E9FCC7767C0F538229A537BFD26C57E5AC1A3C`
+  - `Origo.Preview-preview-Setup.exe` — 55.90 MiB, SHA-256 `5B054EA9D7AF1F2BA65963A1836E7E98A361247706CDA574555768B11B96EABE`
+  - `releases.preview.json` & `RELEASES-preview` hadir dengan catatan rilis ASCII bersih.
+
 ## Rilis Origo Preview 0.1.9 (jembatan lokal aktif + staging GitHub Releases)
 
 Dibangun dari commit `696e9e3` (`main`) mencakup fitur **Tinjau Kualitas Jurnal (SCImago Q1–Q4 & SINTA 1–6)**, **Cetak Buku (Booklet) + Signature + Gutter + Auto/Manual Duplex**, **Menu Aplikasi & Toolbar Terkategori**, serta perbaikan **Persistensi Tampilan Kedua PDF Ini saat pindah tab**:
