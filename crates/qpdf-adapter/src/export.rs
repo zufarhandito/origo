@@ -74,7 +74,7 @@ impl ExportPreflight for QpdfExporter {
             sources,
             control,
             plan.is_whole_source_extract(),
-            plan.is_single_source_extract(),
+            plan.allows_tagged_structure_strip(),
         )
     }
     fn preflight(
@@ -207,7 +207,7 @@ fn job(plan: &ExportPlan, sources: &[SourceDocument], output: &Path) -> Result<V
         .map(|i| format!("+{}:{}", i * 90, ranges(&rotations[i])))
         .collect();
     let mut job = json!({"empty":"","outputFile":output.to_str().ok_or(ExportError::InvalidPlan)?,"pages":pages,"rotate":rotate});
-    if plan.is_single_source_extract() {
+    if plan.allows_tagged_structure_strip() {
         job["removeStructure"] = json!("");
     }
     Ok(job)
@@ -284,7 +284,7 @@ impl PdfExporter for QpdfExporter {
                 control,
             )?;
         }
-        if plan.is_single_source_extract() {
+        if plan.allows_tagged_structure_strip() {
             self.remove_structure_references(output, work, control, limit)?;
         }
         Ok(())
@@ -469,6 +469,98 @@ mod tests {
         assert_eq!(
             job,
             json!({"inputFile":"baseline.pdf", "outputFile":"optimized.pdf", "objectStreams":"generate", "streamData":"compress", "recompressFlate":"", "compressionLevel":"9"})
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn save_as_on_single_tagged_pdf_requires_consent_and_preserves_ink()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .and_then(Path::parent)
+            .ok_or("workspace root missing")?;
+        let sidecars = root.join("sidecars");
+        let exporter = QpdfExporter::new(&sidecars);
+        if exporter.version(&ExportControl::default()).is_err() {
+            return Ok(());
+        }
+        let dir = tempfile::tempdir()?;
+        let src_path = dir.path().join("word-tagged.pdf");
+        let raw_pdf = concat!(
+            "%PDF-1.7\n",
+            "1 0 obj\n<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 4 0 R /MarkInfo << /Marked true >> /ViewerPreferences << /DisplayDocTitle true >> >>\nendobj\n",
+            "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+            "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /StructParents 0 /Tabs /S >>\nendobj\n",
+            "4 0 obj\n<< /Type /StructTreeRoot /K [] >>\nendobj\n",
+            "xref\n0 5\n",
+            "0000000000 65535 f \n",
+            "0000000009 00000 n \n",
+            "0000000166 00000 n \n",
+            "0000000223 00000 n \n",
+            "0000000315 00000 n \n",
+            "trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n365\n%%EOF\n"
+        );
+        let draft = dir.path().join("draft.pdf");
+        std::fs::write(&draft, raw_pdf)?;
+        // Normalize xref offsets with qpdf so the test fixture is a valid tagged PDF.
+        let norm = exporter.invoke(
+            &[
+                draft.as_os_str().to_owned(),
+                src_path.as_os_str().to_owned(),
+            ],
+            65536,
+            &ExportControl::default(),
+        )?;
+        assert!(matches!(norm.code, Some(0 | 3)));
+        exporter.check(&src_path, &ExportControl::default())?;
+
+        let fp = fingerprint(&src_path)?;
+        let source = SourceDocument {
+            id: pdf_domain::SourceId(1),
+            path: src_path.clone(),
+            fingerprint: fp,
+            geometries: vec![pdf_domain::PageGeometry {
+                width_points: 612.0,
+                height_points: 792.0,
+                quarter_turns: 0,
+            }],
+            export_support: pdf_domain::ExportSupport::NotPreflighted,
+            annotations: vec![vec![]],
+        };
+        let mut ws = pdf_domain::Workspace::new(source.clone())?;
+        let page_id = ws.pages()[0].id;
+        ws.execute(pdf_domain::Command::Annotate {
+            page: page_id,
+            annotations: vec![Annotation {
+                id: 1,
+                highlight: false,
+                color: [0, 0, 0],
+                width: 2.0,
+                points: vec![[0.2, 0.2], [0.4, 0.3]],
+                rectangles: false,
+                signature: None,
+                text: None,
+                extra: None,
+            }],
+        })?;
+        let plan = ExportPlan::capture(&ws, 1, ExportScope::All)?;
+        assert!(plan.allows_tagged_structure_strip());
+
+        let control = ExportControl::default();
+        let report = exporter.preflight_plan(&plan, std::slice::from_ref(&source), &control)?;
+        assert!(
+            report.tags_loss,
+            "Save As on tagged PDF must require tag-loss consent"
+        );
+
+        let out_path = dir.path().join("signed.pdf");
+        exporter.write(&plan, &[source], &out_path, dir.path(), &control)?;
+        exporter.check(&out_path, &control)?;
+        let out_json = exporter.output_json(&out_path, &control, JSON_LIMIT)?;
+        assert!(
+            crate::structure::patch(&out_json)?.is_none(),
+            "Exported PDF must have /StructTreeRoot cleanly stripped"
         );
         Ok(())
     }

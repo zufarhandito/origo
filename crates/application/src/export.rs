@@ -177,6 +177,19 @@ impl ExportPlan {
     pub fn is_single_source_extract(&self) -> bool {
         self.scope == ExportScope::Selected && self.sources.len() == 1
     }
+    /// Single-source Save As, Extract, Optimize, and Searchable exports can safely
+    /// drop accessibility structure tags (`/StructTreeRoot`, `/MarkInfo`, `/StructParents`)
+    /// after explicit user consent (`tags_loss = true`).
+    pub fn allows_tagged_structure_strip(&self) -> bool {
+        self.sources.len() == 1
+            && matches!(
+                self.scope,
+                ExportScope::All
+                    | ExportScope::Selected
+                    | ExportScope::Optimized
+                    | ExportScope::Searchable
+            )
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -290,16 +303,16 @@ impl PreflightReport {
         if self.tags_loss {
             return match (self.bookmarks_loss, self.metadata_loss) {
                 (false, false) => {
-                    "Tag aksesibilitas dan informasi urutan baca tidak disertakan pada hasil ekstrak. Pembaca layar dapat kehilangan struktur navigasi. Tampilan halaman dan anotasi tinta tetap dipertahankan. File sumber tetap utuh."
+                    "Tag aksesibilitas dan informasi urutan baca tidak disertakan pada PDF hasil ekspor. Pembaca layar dapat kehilangan struktur navigasi. Tampilan halaman, tanda tangan, dan anotasi tinta tetap dipertahankan. File sumber tetap utuh."
                 }
                 (false, true) => {
-                    "Tag aksesibilitas dan informasi urutan baca tidak disertakan pada hasil ekstrak. Pembaca layar dapat kehilangan struktur navigasi. Metadata dan pengaturan tampilan juga dapat hilang. Tampilan halaman dan anotasi tinta tetap dipertahankan. File sumber tetap utuh."
+                    "Tag aksesibilitas dan informasi urutan baca tidak disertakan pada PDF hasil ekspor. Pembaca layar dapat kehilangan struktur navigasi. Metadata dan pengaturan tampilan juga dapat hilang. Tampilan halaman, tanda tangan, dan anotasi tinta tetap dipertahankan. File sumber tetap utuh."
                 }
                 (true, false) => {
-                    "Tag aksesibilitas, informasi urutan baca, dan bookmark tidak disertakan pada hasil ekstrak. Pembaca layar dapat kehilangan struktur navigasi. Tampilan halaman dan anotasi tinta tetap dipertahankan. File sumber tetap utuh."
+                    "Tag aksesibilitas, informasi urutan baca, dan bookmark tidak disertakan pada PDF hasil ekspor. Pembaca layar dapat kehilangan struktur navigasi. Tampilan halaman, tanda tangan, dan anotasi tinta tetap dipertahankan. File sumber tetap utuh."
                 }
                 (true, true) => {
-                    "Tag aksesibilitas, informasi urutan baca, dan bookmark tidak disertakan pada hasil ekstrak. Pembaca layar dapat kehilangan struktur navigasi. Metadata dan pengaturan tampilan juga dapat hilang. Tampilan halaman dan anotasi tinta tetap dipertahankan. File sumber tetap utuh."
+                    "Tag aksesibilitas, informasi urutan baca, dan bookmark tidak disertakan pada PDF hasil ekspor. Pembaca layar dapat kehilangan struktur navigasi. Metadata dan pengaturan tampilan juga dapat hilang. Tampilan halaman, tanda tangan, dan anotasi tinta tetap dipertahankan. File sumber tetap utuh."
                 }
             };
         }
@@ -621,6 +634,8 @@ mod tests {
         let plan = ExportPlan::capture(&w, 9, ExportScope::Optimized)?;
         assert_eq!(plan.pages().len(), w.pages().len());
         assert!(!plan.is_whole_source_extract() && !plan.is_single_source_extract());
+        assert!(plan.allows_tagged_structure_strip());
+        assert!(ExportPlan::capture(&w, 9, ExportScope::All)?.allows_tagged_structure_strip());
         let receipt = ExportReceipt {
             instance: 9,
             revision: w.revision(),
