@@ -1,5 +1,31 @@
 # ADR-0003: conservative structural PDF export
 
+Policy v7 (14 Desember 2026) extends safe structural export (Save As, Extract,
+Optimize, Searchable, Split, PNG) to real-world PDFs from Microsoft Word, LaTeX,
+Chrome, Adobe Acrobat, and third-party editors while preserving all genuine
+security boundaries:
+- **Recoverable QPDF input warnings (exit code 3)** (such as harmless `object has offset 0`
+  or minor xref quirks) are accepted on input with explicit repair consent
+  (`structure_repaired: true`), disabled byte-copy so QPDF rebuilds cleanly, and
+  strict zero-warning validation (`qpdf --check` exit code `0`) enforced on every
+  generated output PDF. Corrupted/unreadable PDFs (exit code `2`) remain blocked.
+- **Benign real-world catalog & page attributes** (`/PageLabels`, `/PageLayout`,
+  `/OutputIntents`, `/ViewerPreferences`, `/PieceInfo`, `/Extensions`, `/OCProperties`,
+  passive `/OpenAction` destinations/GoTo, empty `/AcroForm` without `/XFA` or active
+  `/SigFlags`, `/StructTreeRoot`/`/MarkInfo` stripped cleanly after `"Simpan tanpa tag"`
+  consent, outline `/SE`, and passive ISO 32000-1 page attributes) are allowed with
+  honest `metadata_loss`/`tags_loss` consent.
+- **Ordinary hyperlinks & passive third-party annotations** (`/Link` with `/Dest`,
+  `/S /URI`, or `/S /GoTo`, plus passive markup `/Highlight`, `/Underline`, `/StrikeOut`,
+  `/Ink`, `/Text`, `/Popup`, `/FreeText`, `/Stamp`, shapes, `/Redact`) are validated
+  and preserved alongside newly added Origo signatures/annotations.
+- **Hard security blocks remain unchanged**: encrypted PDFs, cryptographic digital
+  signatures (`/ByteRange`, `/Type /Sig`, `/FT /Sig`, `/Perms`, non-zero `/SigFlags`),
+  active `/AcroForm` fields & `/XFA`, `/Widget`/`/FileAttachment`/media annotations,
+  active scripts/actions (`/JavaScript`, `/JS`, `/AA`, `/Launch`, `/GoToR`, `/SubmitForm`,
+  `/ImportData`, `/EmbeddedFiles`, `/RichMedia`), tampered Origo annotations, and
+  unknown future catalog keys remain fail-closed.
+
 Policy v6 (17 November 2026) extends the owned passive subset to visual signature
 Stamp objects. Bounded RGBA assets/corners persist in model metadata; appearances
 use image XObjects plus alpha soft masks. Actions and forged annotation subtypes

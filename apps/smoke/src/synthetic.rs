@@ -291,8 +291,12 @@ pub fn export_safety_pdf(feature: &str) -> Vec<u8> {
         ),
         "form" => (
             "/AcroForm 6 0 R",
-            "",
-            vec![b"<< /Fields [] >>".to_vec()],
+            "/Annots [7 0 R]",
+            vec![
+                b"<< /Fields [7 0 R] >>".to_vec(),
+                b"<< /Type /Annot /Subtype /Widget /FT /Tx /T (Name) /Rect [10 10 100 30] >>"
+                    .to_vec(),
+            ],
             "",
         ),
         "empty-form-tagged" => (

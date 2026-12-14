@@ -218,14 +218,7 @@ pub fn run(root: &Path, renderer: &PdfiumRenderer) -> Result<()> {
             "Metadata/bookmark source preserved"
         );
     }
-    for feature in [
-        "form",
-        "signature",
-        "tagged",
-        "annotation",
-        "javascript",
-        "unknown",
-    ] {
+    for feature in ["form", "signature", "javascript", "attachment", "unknown"] {
         let source = dir.path().join(format!("blocked-{feature}.pdf"));
         std::fs::write(&source, super::synthetic::export_safety_pdf(feature))?;
         let w = open_document(renderer, &source, SourceId(8004))?;

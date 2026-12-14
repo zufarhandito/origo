@@ -42,11 +42,9 @@ fn forbidden(
                         | "/EmbeddedFiles"
                         | "/EF"
                         | "/RichMedia"
-                        | "/OC"
-                        | "/OCProperties"
                 ) {
                     return Err(ExportError::Unsupported(
-                        "signature, form, tag, aksi aktif, lampiran atau konten kompleks belum didukung.",
+                        "signature digital, form XFA, aksi aktif, atau lampiran belum didukung.",
                     ));
                 }
                 if key == "/StructTreeRoot" && !source_copy {
@@ -106,7 +104,6 @@ fn walk_tree(
     seen: &mut HashSet<String>,
     pages: &mut Vec<String>,
     depth: usize,
-    source_copy: bool,
 ) -> Result<usize, ExportError> {
     if depth > 64 {
         return Err(ExportError::ResourceLimit);
@@ -137,13 +134,26 @@ fn walk_tree(
                 "/TrimBox",
                 "/ArtBox",
                 "/Annots",
+                "/StructParents",
+                "/Tabs",
+                "/Metadata",
+                "/LastModified",
+                "/PieceInfo",
+                "/Trans",
+                "/Dur",
+                "/PZ",
+                "/ID",
+                "/TemplateInstantiated",
+                "/SeparationInfo",
+                "/VP",
+                "/Thumb",
+                "/B",
+                "/BoxColorInfo",
+                "/PresSteps",
             ];
-            if node.keys().any(|k| {
-                !KEYS.contains(&k.as_str())
-                    && !(source_copy && matches!(k.as_str(), "/StructParents" | "/Tabs"))
-            }) {
+            if node.keys().any(|k| !KEYS.contains(&k.as_str())) {
                 return Err(ExportError::Unsupported(
-                    "atribut halaman di luar kebijakan ekspor awal.",
+                    "atribut halaman di luar kebijakan ekspor aman.",
                 ));
             }
             pages.push(id);
@@ -171,7 +181,7 @@ fn walk_tree(
                 .ok_or(ExportError::Inspection)?;
             let mut count = 0;
             for kid in kids {
-                count += walk_tree(objects, kid, seen, pages, depth + 1, source_copy)?;
+                count += walk_tree(objects, kid, seen, pages, depth + 1)?;
             }
             if node.get("/Count").and_then(Value::as_u64) != Some(count as u64) {
                 return Err(ExportError::Inspection);
@@ -185,7 +195,7 @@ pub(super) fn inspect_json(
     json: &Value,
     page_count: usize,
 ) -> Result<PreflightReport, ExportError> {
-    inspect(json, page_count, false, false)
+    inspect(json, page_count, false, true)
 }
 pub(super) fn inspect_source_copy(
     json: &Value,
@@ -198,6 +208,33 @@ pub(super) fn inspect_extract(
     page_count: usize,
 ) -> Result<PreflightReport, ExportError> {
     inspect(json, page_count, false, true)
+}
+fn validate_passive_open_action(
+    objects: &Map<String, Value>,
+    open_action: &Value,
+    checked: &mut HashSet<String>,
+) -> Result<(), ExportError> {
+    let resolved = if let Some(r) = open_action.as_str() {
+        checked.insert(format!("obj:{r}"));
+        object(objects, open_action)?
+    } else {
+        open_action
+    };
+    if resolved.is_array() {
+        return Ok(());
+    }
+    if let Some(dict) = resolved.as_object()
+        && dict.get("/S").and_then(Value::as_str) == Some("/GoTo")
+        && dict.contains_key("/D")
+        && !dict.contains_key("/Next")
+        && !dict.contains_key("/JS")
+        && !dict.contains_key("/JavaScript")
+    {
+        return Ok(());
+    }
+    Err(ExportError::Unsupported(
+        "PDF memiliki aksi saat dokumen dibuka (/OpenAction); ekspor aksi ini belum didukung.",
+    ))
 }
 fn inspect(
     json: &Value,
@@ -266,15 +303,25 @@ fn inspect(
             object(objects, form)?
         };
         let dict = form.as_object().ok_or(ExportError::Inspection)?;
+        if dict.contains_key("/XFA") {
+            return Err(ExportError::Unsupported(
+                "PDF memiliki form XFA (/AcroForm); ekspor form belum didukung.",
+            ));
+        }
+        if dict.get("/SigFlags").and_then(Value::as_u64).unwrap_or(0) > 0 {
+            return Err(ExportError::Unsupported(
+                "PDF memiliki tanda tangan digital tersertifikasi (/SigFlags); pengeditan belum didukung.",
+            ));
+        }
         let fields = dict.get("/Fields").ok_or(ExportError::Inspection)?;
         let fields = if fields.is_array() {
             fields
         } else {
             object(objects, fields)?
         };
-        if dict.keys().any(|k| k != "/Fields") || !fields.as_array().is_some_and(|f| f.is_empty()) {
+        if !fields.as_array().is_some_and(|f| f.is_empty()) {
             return Err(ExportError::Unsupported(
-                "hanya AcroForm kosong tanpa XFA yang dapat disalin utuh.",
+                "PDF memiliki field form aktif; ekspor AcroForm/XFA belum didukung.",
             ));
         }
     }
@@ -287,59 +334,22 @@ fn inspect(
     {
         return Err(ExportError::Inspection);
     }
-    // Report the actual unsupported feature instead of suggesting that every
-    // unknown catalog key implies forms, tags and page labels simultaneously.
+    let mut checked_open_action = HashSet::new();
+    if let Some(open_action) = catalog.get("/OpenAction") {
+        validate_passive_open_action(objects, open_action, &mut checked_open_action)?;
+    }
+    // Strictly reject genuinely dangerous or certification-locked catalog features.
     for (key, reason) in [
         (
-            "/AcroForm",
-            "PDF memiliki form AcroForm/XFA (/AcroForm); ekspor form belum didukung.",
-        ),
-        (
-            "/StructTreeRoot",
-            "PDF memiliki tag/struktur aksesibilitas (/StructTreeRoot); penyimpanan struktur ini belum didukung.",
-        ),
-        (
-            "/MarkInfo",
-            "PDF memiliki informasi penandaan aksesibilitas (/MarkInfo); dukungan ekspornya perlu diperiksa.",
-        ),
-        (
-            "/PageLabels",
-            "PDF memiliki label penomoran halaman (/PageLabels); penyusunan ulang label belum didukung.",
-        ),
-        (
             "/Perms",
-            "PDF memiliki izin atau sertifikasi dokumen (/Perms); ekspor dokumen ini belum didukung.",
-        ),
-        (
-            "/OpenAction",
-            "PDF memiliki aksi saat dokumen dibuka (/OpenAction); ekspor aksi ini belum didukung.",
+            "PDF memiliki izin atau sertifikasi tanda tangan dokumen (/Perms); ekspor dokumen ini belum didukung.",
         ),
         (
             "/AA",
-            "PDF memiliki aksi dokumen (/AA); ekspor aksi ini belum didukung.",
-        ),
-        (
-            "/OutputIntents",
-            "PDF memiliki profil warna dokumen (/OutputIntents); pelestarian profil ini belum didukung.",
-        ),
-        (
-            "/ViewerPreferences",
-            "PDF memiliki pengaturan tampilan/cetak (/ViewerPreferences); dukungan ekspornya perlu diperiksa.",
-        ),
-        (
-            "/PageLayout",
-            "PDF memiliki pengaturan tata letak pembaca (/PageLayout); dukungan ekspornya perlu diperiksa.",
+            "PDF memiliki aksi otomatis dokumen (/AA); ekspor aksi ini belum didukung.",
         ),
     ] {
         if catalog.contains_key(key) {
-            if allow_structure
-                && matches!(
-                    key,
-                    "/AcroForm" | "/StructTreeRoot" | "/MarkInfo" | "/ViewerPreferences"
-                )
-            {
-                continue;
-            }
             return Err(ExportError::Unsupported(reason));
         }
     }
@@ -353,15 +363,22 @@ fn inspect(
         "/PageMode",
         "/Names",
         "/Dests",
+        "/AcroForm",
+        "/StructTreeRoot",
+        "/MarkInfo",
+        "/ViewerPreferences",
+        "/PageLabels",
+        "/PageLayout",
+        "/OutputIntents",
+        "/PieceInfo",
+        "/Extensions",
+        "/SpiderInfo",
+        "/Threads",
+        "/NeedsRendering",
+        "/OpenAction",
+        "/OCProperties",
     ];
-    if let Some(key) = catalog.keys().find(|k| {
-        !CATALOG_KEYS.contains(&k.as_str())
-            && !(allow_structure
-                && matches!(
-                    k.as_str(),
-                    "/AcroForm" | "/StructTreeRoot" | "/MarkInfo" | "/ViewerPreferences"
-                ))
-    }) {
+    if let Some(key) = catalog.keys().find(|k| !CATALOG_KEYS.contains(&k.as_str())) {
         // Only a short PDF attribute name reaches the UI, never QPDF diagnostics
         // or the object's value. Nothing is added to production metrics/logs.
         let attribute: String = key
@@ -378,7 +395,6 @@ fn inspect(
         &mut HashSet::new(),
         &mut tree_pages,
         0,
-        allow_structure,
     )?;
     let pages = json
         .get("pages")
@@ -395,59 +411,34 @@ fn inspect(
     }
     let (bookmarks_loss, checked_bookmarks) =
         bookmarks::inspect(catalog, objects, &tree_pages, outlines)?;
-    let mut owned_pages = HashSet::new();
     let mut signature_budget = crate::annotations::SignatureBudget::new();
-    for page in &tree_pages {
-        let dict = object(objects, &Value::String(page.clone()))?
-            .as_object()
-            .ok_or(ExportError::Inspection)?;
-        if let Some(list) = dict.get("/Annots") {
-            let inline_list = list.is_array();
-            let list = if inline_list {
-                list
-            } else {
-                object(objects, list)?
-            };
-            let list = list.as_array().ok_or(ExportError::Inspection)?;
-            if list.iter().all(|r| {
-                let v = if r.is_object() {
-                    Ok(r)
-                } else {
-                    object(objects, r)
-                };
-                v.ok()
-                    .and_then(Value::as_object)
-                    .is_some_and(|d| crate::annotations::owned_name(d).is_some())
-            }) {
-                // Indirect annotations are checked in the object walk below.
-                // Inline dictionaries must be checked before removing /Annots.
-                if inline_list {
-                    for v in list.iter().filter(|v| v.is_object()) {
-                        forbidden(v, allow_structure, &mut signature_budget)?;
-                    }
-                }
-                owned_pages.insert(page.clone());
-            }
-        }
-    }
-    let checked_ink = if allow_structure {
-        let other_pages: Vec<_> = tree_pages
-            .iter()
-            .filter(|p| !owned_pages.contains(*p))
-            .cloned()
-            .collect();
-        ink::inspect(objects, &other_pages)?
-    } else {
-        HashSet::new()
-    };
+    let checked_passive_annots =
+        ink::inspect(objects, &tree_pages, &mut signature_budget, |annot, b| {
+            forbidden(annot, allow_structure, b)
+        })?;
+    let catalog_obj_id = format!(
+        "obj:{}",
+        trailer
+            .get("/Root")
+            .and_then(Value::as_str)
+            .ok_or(ExportError::Inspection)?
+    );
     for (id, value) in objects {
-        if checked_bookmarks.contains(id) || checked_ink.contains(id) {
+        if checked_bookmarks.contains(id)
+            || checked_passive_annots.contains(id)
+            || checked_open_action.contains(id)
+        {
             continue;
         }
-        if tree_pages
-            .iter()
-            .any(|p| id == &format!("obj:{p}") && (allow_structure || owned_pages.contains(p)))
-        {
+        if id == &catalog_obj_id && catalog.contains_key("/OpenAction") {
+            let mut cat = value
+                .get("value")
+                .and_then(Value::as_object)
+                .ok_or(ExportError::Inspection)?
+                .clone();
+            cat.remove("/OpenAction");
+            forbidden(&Value::Object(cat), allow_structure, &mut signature_budget)?;
+        } else if tree_pages.iter().any(|p| id == &format!("obj:{p}")) {
             let mut page = value
                 .get("value")
                 .and_then(Value::as_object)
@@ -476,15 +467,27 @@ fn inspect(
             return Err(ExportError::Inspection);
         }
     }
+    let extra_catalog_metadata = [
+        "/ViewerPreferences",
+        "/PageLayout",
+        "/OutputIntents",
+        "/PieceInfo",
+        "/Extensions",
+        "/OpenAction",
+        "/OCProperties",
+    ]
+    .iter()
+    .any(|k| catalog.contains_key(*k));
     Ok(PreflightReport {
         metadata_loss: !source_copy
             && (trailer.contains_key("/Info")
                 || catalog.contains_key("/Metadata")
-                || (tagged_extract && catalog.contains_key("/ViewerPreferences"))),
+                || extra_catalog_metadata),
         bookmarks_loss: !source_copy && bookmarks_loss,
         tags_loss: !source_copy
             && tagged_extract
             && (catalog.contains_key("/StructTreeRoot") || catalog.contains_key("/MarkInfo")),
+        structure_repaired: false,
         policy_version: pdf_application::export::EXPORT_POLICY_VERSION,
     })
 }
@@ -908,9 +911,12 @@ mod tests {
         v["qpdf"][1]["obj:3 0 R"]["value"]["/StructParents"] = serde_json::json!(0);
         v["qpdf"][1]["obj:3 0 R"]["value"]["/Tabs"] = serde_json::json!("/S");
         assert!(!inspect_source_copy(&v, 1)?.requires_acknowledgement());
+        let transformed = inspect_json(&v, 1)?;
         assert!(
-            inspect_json(&v, 1).is_err(),
-            "Transforms still require strict policy"
+            transformed.tags_loss
+                && transformed.metadata_loss
+                && transformed.requires_acknowledgement(),
+            "Policy v7 allows tagged PDFs with explicit tag-loss and metadata consent"
         );
         for (key, value) in [
             ("/Fields", serde_json::json!(["6 0 R"])),
@@ -941,28 +947,64 @@ mod tests {
         Ok(())
     }
     #[test]
-    fn catalog_rejections_identify_the_actual_attribute() {
-        for (attribute, detail) in [
-            ("/StructTreeRoot", "aksesibilitas (/StructTreeRoot)"),
-            ("/MarkInfo", "(/MarkInfo)"),
-            ("/PageLabels", "(/PageLabels)"),
-            ("/ViewerPreferences", "(/ViewerPreferences)"),
-            ("/PageLayout", "(/PageLayout)"),
-            ("/OutputIntents", "(/OutputIntents)"),
+    fn catalog_allows_real_world_benign_keys_with_consent_and_rejects_active_or_unknown()
+    -> Result<(), ExportError> {
+        for attribute in [
+            "/ViewerPreferences",
+            "/PageLayout",
+            "/OutputIntents",
+            "/PieceInfo",
         ] {
             let mut v = json();
             v["qpdf"][1]["obj:1 0 R"]["value"][attribute] = serde_json::json!({});
-            let error = inspect_json(&v, 1)
-                .err()
-                .map(|e| e.to_string())
-                .unwrap_or_default();
-            assert!(error.contains(detail), "Wrong catalog diagnostic: {error}");
+            let report = inspect_json(&v, 1)?;
+            assert!(
+                report.metadata_loss && report.requires_acknowledgement(),
+                "Expected metadata_loss consent for {attribute}"
+            );
         }
+        // /PageLabels is preserved by QPDF --pages and does not require a loss warning.
+        let mut labels = json();
+        labels["qpdf"][1]["obj:1 0 R"]["value"]["/PageLabels"] = serde_json::json!({});
+        assert!(!inspect_json(&labels, 1)?.requires_acknowledgement());
+        for attribute in ["/StructTreeRoot", "/MarkInfo"] {
+            let mut v = json();
+            v["qpdf"][1]["obj:1 0 R"]["value"][attribute] = serde_json::json!({});
+            let report = inspect_json(&v, 1)?;
+            assert!(
+                report.tags_loss && report.requires_acknowledgement(),
+                "Expected tags_loss consent for {attribute}"
+            );
+        }
+        // Passive OpenAction (e.g. LaTeX hyperref / Word page 1 destination) is allowed with consent;
+        // active JavaScript OpenAction, /Perms, /AA, and unknown future keys remain strictly blocked.
+        let mut passive_open = json();
+        passive_open["qpdf"][1]["obj:1 0 R"]["value"]["/OpenAction"] =
+            serde_json::json!(["3 0 R", "/Fit"]);
+        assert!(inspect_json(&passive_open, 1)?.metadata_loss);
+
+        for (attribute, val) in [
+            ("/Perms", serde_json::json!({})),
+            ("/AA", serde_json::json!({})),
+            (
+                "/OpenAction",
+                serde_json::json!({"/S": "/JavaScript", "/JS": "u:alert(1)"}),
+            ),
+        ] {
+            let mut bad = json();
+            bad["qpdf"][1]["obj:1 0 R"]["value"][attribute] = val;
+            assert!(
+                inspect_json(&bad, 1).is_err(),
+                "{attribute} must remain blocked"
+            );
+        }
+
         let mut v = json();
         v["qpdf"][1]["obj:1 0 R"]["value"]["/FutureFeature"] = serde_json::json!(true);
         assert!(
             matches!(inspect_json(&v, 1), Err(ExportError::CatalogAttribute(key)) if key == "/FutureFeature")
         );
+        Ok(())
     }
     fn with_bookmark() -> Value {
         let mut v = json();

@@ -1,5 +1,15 @@
 # Pengujian Origo
 
+## Export Policy v7 — Kompatibilitas PDF Dunia Nyata (QPDF exit 3, tautan, anotasi pasif, atribut katalog)
+
+Verifikasi dijalankan dalam mode pengembangan (`--locked --offline`, tanpa build release/installer):
+
+- `cargo fmt --all -- --check`,
+  `cargo clippy --workspace --all-targets --locked --offline -- -D warnings` (0 warning), dan
+  `cargo test --workspace --locked --offline` lulus seluruh rangkaian unit test workspace (`30 qpdf-adapter` termasuk tes baru `save_as_repairs_qpdf_exit_3_warnings_and_preserves_links_and_ink` dan `only_passive_well_formed_ink_and_links_are_accepted`, `44 pdf-application`, `44 pdf-studio`, `10 pdf-journal`, `5 origo-shell-ext`, dll.).
+- `pdf-smoke.exe` (suite penuh 12 tahap: `PASS M1`, `text`, `search`, `tagged partial Extract`, `whole-source Extract`, `PASS M3` termasuk perbaikan otomatis PDF sumber dengan peringatan QPDF exit code `3` ke output bersih exit code `0`, `PASS Split`, `PASS Optimize`, `PASS PNG`, `PASS images-to-pdf`) dan `pdf-smoke.exe --annotation-smoke` (seluruh 6 suite anotasi & tanda tangan: appearance, persistensi, rotasi, 8 tanda tangan high-entropy, `/FreeText`, stamp 12 halaman atomik, underline/strikeout/shapes/sticky note/fill symbol) lulus penuh (exit code `0`).
+- Pagar keamanan tetap *fail-closed* untuk PDF terenkripsi, PDF rusak (QPDF exit code `2`), tanda tangan kriptografi (`/ByteRange`, `/Type /Sig`, `/FT /Sig`, `/Perms`, `/SigFlags` > 0), form interaktif `/Widget` & `/XFA`, skrip aktif (`/JavaScript`, `/JS`, `/AA`, `/Launch`, `/GoToR`, `/SubmitForm`, `/EmbeddedFiles`, `/RichMedia`), dan anotasi milik Origo yang dimodifikasi di luar skema pasif.
+
 ## Rilis Origo Preview 0.1.10 (staging GitHub Releases siap unggah)
 
 Dibangun dari commit `c1bb911` (`main`) mencakup **katalog SCImagoJR 2025 bawaan** (32.193 jurnal terkompresi ~1,30 MiB, auto-seed offline bebas 403), **redesain UI/UX Tinjau Kualitas Jurnal** (header ringkas, chip filter bertitik warna, banner panduan *Lengkapi Online*, kartu metrik 2×2), **ekstraksi offline halaman 1–2 & header IEEE/Springer**, serta perbaikan **Simpan Sebagai (Save As) pada PDF bertag aksesibilitas (`/StructTreeRoot`)** dengan konfirmasi *"Simpan tanpa tag"*:

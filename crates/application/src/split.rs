@@ -184,6 +184,7 @@ pub fn prepare_split<O: SplitOutput>(
         metadata_loss: false,
         bookmarks_loss: false,
         tags_loss: false,
+        structure_repaired: false,
         policy_version: EXPORT_POLICY_VERSION,
     };
     control.set_phase(ExportPhase::Preflight);
@@ -197,6 +198,7 @@ pub fn prepare_split<O: SplitOutput>(
         report.metadata_loss |= r.metadata_loss;
         report.bookmarks_loss |= r.bookmarks_loss;
         report.tags_loss |= r.tags_loss;
+        report.structure_repaired |= r.structure_repaired;
         reports.push(r);
     }
     transaction.verify_sources()?;

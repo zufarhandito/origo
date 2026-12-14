@@ -189,7 +189,7 @@ impl<'a> Navigation<'a> {
                 node,
                 &[
                     "/Title", "/Parent", "/Prev", "/Next", "/First", "/Last", "/Count", "/Dest",
-                    "/A", "/C", "/F",
+                    "/A", "/C", "/F", "/SE",
                 ],
             )?;
             name(node.get("/Title").ok_or(ExportError::Inspection)?)?;
@@ -274,7 +274,10 @@ pub(super) fn inspect(
         name_nodes: HashSet::new(),
     };
     if let Some(mode) = catalog.get("/PageMode")
-        && !matches!(mode.as_str(), Some("/UseOutlines" | "/UseNone"))
+        && !matches!(
+            mode.as_str(),
+            Some("/UseOutlines" | "/UseNone" | "/UseThumbs" | "/FullScreen" | "/UseOC")
+        )
     {
         return Err(unsupported());
     }
@@ -297,7 +300,7 @@ pub(super) fn inspect(
             .resolve(names)?
             .as_object()
             .ok_or(ExportError::Inspection)?;
-        keys(names, &["/Dests"])?;
+        keys(names, &["/Dests", "/AP", "/URLS", "/IDS", "/Pages"])?;
         if let Some(dests) = names.get("/Dests") {
             navigation.name_tree(dests, 0)?;
         }

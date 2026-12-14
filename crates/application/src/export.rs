@@ -177,11 +177,11 @@ impl ExportPlan {
     pub fn is_single_source_extract(&self) -> bool {
         self.scope == ExportScope::Selected && self.sources.len() == 1
     }
-    /// Single-source Save As, Extract, Optimize, and Searchable exports can safely
-    /// drop accessibility structure tags (`/StructTreeRoot`, `/MarkInfo`, `/StructParents`)
+    /// Save As, Extract, Optimize, and Searchable exports can safely drop
+    /// accessibility structure tags (`/StructTreeRoot`, `/MarkInfo`, `/StructParents`)
     /// after explicit user consent (`tags_loss = true`).
     pub fn allows_tagged_structure_strip(&self) -> bool {
-        self.sources.len() == 1
+        !self.sources.is_empty()
             && matches!(
                 self.scope,
                 ExportScope::All
@@ -282,12 +282,13 @@ pub struct PreflightReport {
     pub metadata_loss: bool,
     pub bookmarks_loss: bool,
     pub tags_loss: bool,
+    pub structure_repaired: bool,
     pub policy_version: u32,
 }
-pub const EXPORT_POLICY_VERSION: u32 = 6;
+pub const EXPORT_POLICY_VERSION: u32 = 7;
 impl PreflightReport {
     pub fn requires_acknowledgement(&self) -> bool {
-        self.metadata_loss || self.bookmarks_loss || self.tags_loss
+        self.metadata_loss || self.bookmarks_loss || self.tags_loss || self.structure_repaired
     }
     pub fn confirmation_title(&self) -> &'static str {
         if self.tags_loss {
@@ -295,6 +296,8 @@ impl PreflightReport {
         }
         if self.bookmarks_loss {
             "Simpan PDF tanpa bookmark?"
+        } else if self.structure_repaired {
+            "Perbaiki struktur PDF dan simpan?"
         } else {
             "Metadata dokumen dapat tidak terbawa"
         }
@@ -316,17 +319,21 @@ impl PreflightReport {
                 }
             };
         }
-        match (self.bookmarks_loss, self.metadata_loss) {
-            (true, true) => {
+        if self.bookmarks_loss {
+            return if self.metadata_loss {
                 "Bookmark/daftar isi navigasi tidak disertakan pada PDF hasil ekspor. Metadata seperti judul, penulis, atau informasi XML juga dapat hilang. Halaman diekspor sesuai susunan; file sumber tetap utuh."
-            }
-            (true, false) => {
+            } else {
                 "Bookmark/daftar isi navigasi tidak disertakan pada PDF hasil ekspor. Halaman diekspor sesuai susunan; file sumber tetap utuh."
-            }
-            _ => {
-                "Ekspor ini menyusun PDF baru. Metadata seperti judul, penulis, atau informasi XML dapat hilang. Lanjutkan ekspor snapshot ini?"
-            }
+            };
         }
+        if self.structure_repaired {
+            return if self.metadata_loss {
+                "PDF sumber memiliki peringatan struktur minor yang akan diperbaiki otomatis pada salinan baru. Metadata atau pengaturan tampilan dokumen juga dapat tidak terbawa. Tampilan halaman, tanda tangan, dan anotasi tetap dipertahankan; file sumber tetap utuh."
+            } else {
+                "PDF sumber memiliki peringatan struktur minor yang umum ditemui pada PDF dari aplikasi lain. Origo akan memperbaiki strukturnya secara otomatis pada salinan PDF baru; file sumber tetap utuh."
+            };
+        }
+        "Ekspor ini menyusun PDF baru. Metadata, label halaman, atau pengaturan tampilan dokumen dapat tidak terbawa. Tampilan halaman, tanda tangan, dan anotasi tetap dipertahankan; file sumber tetap utuh."
     }
     pub fn confirmation_action(&self) -> &'static str {
         if self.tags_loss {
@@ -717,6 +724,7 @@ mod tests {
                 metadata_loss: self.metadata,
                 bookmarks_loss: self.bookmarks,
                 tags_loss: false,
+                structure_repaired: false,
                 policy_version: EXPORT_POLICY_VERSION,
             })
         }

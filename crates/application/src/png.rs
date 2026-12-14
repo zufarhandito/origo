@@ -201,7 +201,7 @@ pub fn prepare_png<O: BatchOutput>(
     // Deliberately use normal preflight, never tagged/whole-source Extract exceptions.
     // Image conversion explicitly omits metadata/bookmarks; interactive/complex inputs stay blocked.
     let report = preflight.preflight(transaction.sources(), control)?;
-    if report.policy_version != EXPORT_POLICY_VERSION || report.tags_loss {
+    if report.policy_version != EXPORT_POLICY_VERSION {
         return Err(ExportError::Inspection.into());
     }
     transaction.verify_sources()?;

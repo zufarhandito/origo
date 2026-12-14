@@ -250,7 +250,10 @@ pub fn run(root: &Path, renderer: &PdfiumRenderer) -> Result<()> {
         let output = dir.path().join(format!("feature-{feature}"));
         let control = ExportControl::default();
         let result = prepare_png(plan, &output, &LocalPngOutput, &exporter, &control);
-        if feature == "info" || feature == "bookmark" {
+        if matches!(
+            feature,
+            "info" | "bookmark" | "tagged" | "annotation" | "labels"
+        ) {
             finish_png(result?, renderer, &LocalPngWriter, &control, |_| {})?;
         } else {
             ensure!(

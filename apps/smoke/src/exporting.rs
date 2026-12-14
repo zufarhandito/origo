@@ -324,16 +324,23 @@ pub fn run(root: &Path, renderer: &PdfiumRenderer) -> Result<()> {
                 | "bookmark-info"
         );
         let metadata = matches!(feature, "info" | "metadata" | "bookmark-info");
-        if matches!(feature, "plain" | "info" | "metadata") || bookmarks {
+        let tags = feature == "tagged";
+        if matches!(
+            feature,
+            "plain" | "info" | "metadata" | "labels" | "tagged" | "annotation"
+        ) || bookmarks
+        {
             let report = report?;
             ensure!(
-                report.metadata_loss == metadata && report.bookmarks_loss == bookmarks,
+                report.metadata_loss == metadata
+                    && report.bookmarks_loss == bookmarks
+                    && report.tags_loss == tags,
                 "Feature detection: {feature}"
             );
         } else {
             ensure!(report.is_err(), "Must reject {feature}");
         }
-        if metadata || bookmarks {
+        if metadata || bookmarks || tags {
             let w = open_document(renderer, &path, SourceId(801))?;
             let plan = ExportPlan::capture(&w, 1, ExportScope::All)?;
             let dest = dir.path().join(format!("{feature}-approved.pdf"));
@@ -440,15 +447,44 @@ pub fn run(root: &Path, renderer: &PdfiumRenderer) -> Result<()> {
         pdf_platform::run(check, 65536, &ExportControl::default())?.code == Some(3),
         "Fixture really requires QPDF warning/recovery"
     );
-    let recovered_source = open_document(renderer, &recovered, SourceId(852))?
-        .source()
-        .clone();
+    let recovered_ws = open_document(renderer, &recovered, SourceId(852))?;
+    let recovered_source = recovered_ws.source().clone();
+    let recovered_report = exporter.preflight(&[recovered_source], &ExportControl::default())?;
+    ensure!(
+        recovered_report.structure_repaired && recovered_report.requires_acknowledgement(),
+        "Recovered warning must require explicit repair consent"
+    );
+    let recovered_plan = ExportPlan::capture(&recovered_ws, 1, ExportScope::All)?;
+    let repaired_out = dir.path().join("repaired.pdf");
+    let c = ExportControl::default();
+    let prepared = prepare_export(
+        recovered_plan.clone(),
+        &repaired_out,
+        &LocalOutput,
+        &exporter,
+        &c,
+    )?;
     ensure!(
         matches!(
-            exporter.preflight(&[recovered_source], &ExportControl::default()),
-            Err(ExportError::Structure)
+            finish_export(prepared, false, &exporter, renderer, &c),
+            Err(ExportError::Acknowledgement)
         ),
-        "Recovered warning must block export"
+        "Repair requires explicit consent"
+    );
+    let prepared = prepare_export(
+        recovered_plan.clone(),
+        &repaired_out,
+        &LocalOutput,
+        &exporter,
+        &c,
+    )?;
+    finish_export(prepared, true, &exporter, renderer, &c)?;
+    verify(&recovered_plan, &repaired_out, renderer)?;
+    let mut clean_check = ProcessCommand::new(root.join("sidecars/qpdf/bin/qpdf.exe"));
+    clean_check.arg("--check").arg(&repaired_out);
+    ensure!(
+        pdf_platform::run(clean_check, 65536, &ExportControl::default())?.code == Some(0),
+        "Repaired output must pass strict zero-warning qpdf --check"
     );
 
     let encrypted = dir.path().join("encrypted.pdf");
