@@ -62,9 +62,12 @@ Origo meminta **file baru**. Sumber dan tujuan yang sudah ada ditolak; output
 divalidasi native dan jumlah halamannya diperiksa sebelum publikasi atomik.
 Tidak ada dialog save driver yang bebas menimpa sumber. Output virtual memakai
 satu salinan. Printer virtual file lain (XPS, OneNote, Fax, FILE/PORTPROMPT) belum
-didukung dan menghasilkan penjelasan. Port hardware yang didukung: USB, LPT, COM,
-WSD dan port terdaftar Win32_TCPIPPrinterPort. Port custom/shared/IPP lain yang
-tidak teridentifikasi ditolak agar dialog save driver tidak melewati guard Origo.
+didukung dan menghasilkan penjelasan. Port hardware dan jaringan yang didukung:
+USB, LPT, COM, WSD, DOT4/Bluetooth, port terdaftar `Win32_TCPIPPrinterPort`,
+port IPP/HTTP (`http://`, `https://`, `ipp://`, `ipps://` termasuk PaperCut
+Mobility Print / Windows IPP Class Driver / CUPS), serta antrean berbagi SMB/UNC
+(`\\server\share`). Port file/custom lokal lain yang tidak teridentifikasi tetap
+ditolak agar dialog save driver tidak melewati guard Origo.
 
 Semua halaman diraster 150 DPI dengan print intent PDFium; anotasi sumber mengikuti
 flag printable/hidden. Hasil Print to PDF berisi gambar halaman, sehingga teksnya

@@ -25,6 +25,26 @@ public class OrigoPrint {
   ui.SetApartmentState(System.Threading.ApartmentState.STA);ui.Start();ui.Join();
   if(failure!=null)throw failure;
  }
+ public static bool IsSupportedNetworkOrHardwarePort(string port,bool isRegisteredTcpIp) {
+  if(String.IsNullOrWhiteSpace(port))return false;
+  string trimmed=port.Trim();
+  string upper=trimmed.ToUpperInvariant();
+  if(upper=="FILE:"||upper=="PORTPROMPT:"||upper=="NUL:"||upper=="SHRFAX:"||upper=="XPSPORT:"||System.Text.RegularExpressions.Regex.IsMatch(upper,@"^[A-Z]:\\"))
+   return false;
+  if(System.Text.RegularExpressions.Regex.IsMatch(upper,@"^(USB[0-9]+|LPT[0-9]+:?|COM[0-9]+:?|DOT4_[0-9]+|BTH[0-9A-Z_]+)$")
+     ||upper.StartsWith("WSD-")
+     ||upper.StartsWith("CNBJNP_"))
+   return true;
+  if(isRegisteredTcpIp)return true;
+  Uri uri;
+  if(Uri.TryCreate(trimmed,UriKind.Absolute,out uri)&&!String.IsNullOrEmpty(uri.Host)) {
+   string scheme=uri.Scheme.ToLowerInvariant();
+   if(scheme=="http"||scheme=="https"||scheme=="ipp"||scheme=="ipps")return true;
+  }
+  if(System.Text.RegularExpressions.Regex.IsMatch(trimmed,@"^\\\\[^\\/:*?""<>|\s]+\\[^\\/:*?""<>|]+$")&&!trimmed.Contains(".."))
+   return true;
+  return false;
+ }
  private static void RunUi(string directory) {
   var serializer=new JavaScriptSerializer();serializer.MaxJsonLength=2097152;
   var job=serializer.Deserialize<Job>(File.ReadAllText(Path.Combine(directory,"job.json")));
@@ -211,17 +231,16 @@ public class OrigoPrint {
       foreach(ManagementObject item in entries)using(item){if(String.Equals(Convert.ToString(item["Name"]),name,StringComparison.OrdinalIgnoreCase)){port=Convert.ToString(item["PortName"]);driver=Convert.ToString(item["DriverName"]);break;}}
      }
      fileOutput=String.Equals(driver,"Microsoft Print To PDF",StringComparison.OrdinalIgnoreCase);
-     string upper=port.ToUpperInvariant();
-     bool hardware=System.Text.RegularExpressions.Regex.IsMatch(upper,@"^(USB[0-9]+|LPT[0-9]+:?|COM[0-9]+:?)$")||upper.StartsWith("WSD-");
+     bool hardware=!fileOutput&&IsSupportedNetworkOrHardwarePort(port,false);
      if(!fileOutput&&!hardware) {
       using(var search=new ManagementObjectSearcher("SELECT Name FROM Win32_TCPIPPrinterPort"))using(var entries=search.Get()) {
-       foreach(ManagementObject item in entries)using(item){if(String.Equals(Convert.ToString(item["Name"]),port,StringComparison.OrdinalIgnoreCase)){hardware=true;break;}}
+       foreach(ManagementObject item in entries)using(item){if(String.Equals(Convert.ToString(item["Name"]),port,StringComparison.OrdinalIgnoreCase)){hardware=IsSupportedNetworkOrHardwarePort(port,true);break;}}
       }
      }
      // Unknown/custom and file ports could open a driver save dialog that bypasses
      // Origo's source/no-overwrite checks, so they require a future reviewed adapter.
      if(!fileOutput&&!hardware)
-      throw new Exception("Port printer ini belum didukung. Gunakan USB/LPT/COM/WSD/TCP-IP atau Microsoft Print to PDF.");
+      throw new Exception("Port printer ini belum didukung. Gunakan USB/LPT/COM/WSD/TCP-IP/IPP(HTTP)/Jaringan atau Microsoft Print to PDF.");
      if(fileOutput) {
       document.PrinterSettings.PrintToFile=true;
       document.PrinterSettings.PrintFileName=Path.Combine(directory,"output.pdf");

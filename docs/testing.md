@@ -1,5 +1,14 @@
 # Pengujian Origo
 
+## Dukungan port printer jaringan IPP/HTTP & SMB (`print-helper.ps1`)
+
+Verifikasi dijalankan dalam mode pengembangan (`--locked --offline`, tanpa build release/installer):
+
+- Kompilasi C# langsung dari `apps/desktop/resources/print-helper.ps1` (`Add-Type`) dan uji matriks 24 kasus `OrigoPrint::IsSupportedNetworkOrHardwarePort`:
+  - Lulus menerima port hardware (`USB`, `LPT`, `COM`, `WSD-`, `DOT4_`), `Win32_TCPIPPrinterPort`, port jaringan IPP/HTTP (`http://`, `https://`, `ipp://`, `ipps://` termasuk PaperCut Mobility Print), dan antrean berbagi SMB/UNC (`\\server\share`).
+  - Lulus menolak port file/sink virtual (`PORTPROMPT:`, `FILE:`, `nul:`, `SHRFAX:`, `XPSPort:`, path drive lokal `C:\...`, `file:///...`, sub-path UNC `\\server\share\out.pdf`, traversal `..`, URL tanpa host, dan port custom tak dikenal).
+- `cargo clippy -p pdf-studio --all-targets --locked --offline -- -D warnings`, `cargo test -p pdf-studio --locked --offline`, dan `cargo build -p pdf-studio --locked --offline` lulus.
+
 ## Export Policy v7 — Kompatibilitas PDF Dunia Nyata (QPDF exit 3, tautan, anotasi pasif, atribut katalog)
 
 Verifikasi dijalankan dalam mode pengembangan (`--locked --offline`, tanpa build release/installer):
