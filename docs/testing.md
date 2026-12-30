@@ -1,5 +1,23 @@
 # Pengujian Origo
 
+## Rilis Origo Preview 0.1.11
+
+Dibangun dari commit `bbc46c0` (`main`) mencakup **redesain total UI/UX floating widget Capture Soal Cepat dengan GPUI-Kit** (pill ringkas, 3 tab terpisah `Tangkapan` / `Ekspor` / `Pengaturan`, pratinjau inline Prev/Next, progress bar live, **OCR & Salin ke Clipboard**, Undo 1-klik di banner, dan bayangan area lama di overlay), **dukungan port printer jaringan IPP/HTTP & SMB** (`print-helper.ps1`, termasuk PaperCut Mobility Print / Smart Print), serta **Export Policy v7** (kompatibilitas PDF dunia nyata & perbaikan otomatis peringatan struktur QPDF exit code 3):
+
+- Verifikasi pra-rilis lulus penuh:
+  - `cargo fmt --all -- --check`
+  - `cargo clippy --workspace --all-targets --locked --offline -- -D warnings` (0 warning)
+  - `cargo test --workspace --locked --offline` (`5 origo-shell-ext`, `44 pdf-application`,
+    `14 pdf-domain`, `2 pdf-engine`, `10 pdf-journal`, `5 pdf-ocr`, `11 pdf-platform`,
+    `45 pdf-studio`, `30 qpdf-adapter` — termasuk unit test baru
+    `ocr_session_to_text_supports_clipboard_mode_without_headers`)
+  - `cargo build --locked --offline --release -p pdf-studio -p origo-shell-ext`
+- Pengemasan Velopack + audit `verify-portable.ps1` + publikasi ke GitHub Releases (`https://github.com/zufarhandito/origo/releases/tag/v0.1.11-preview`):
+  - Status API terverifikasi: `tag_name: v0.1.11-preview`, `draft: false`, `prerelease: true`, `releases.preview.json` (10.247 byte) aktif untuk seluruh pengguna feed GitHub.
+  - `Origo.Preview-0.1.11-preview-full.nupkg` — 48.81 MiB, SHA-256 `9B8DDD9F5E569D4449987C515697CB9E416D6406632571378D7E287F5BA8DBCF`
+  - `Origo.Preview-0.1.11-preview-delta.nupkg` — 6.54 MiB (86.6% lebih kecil dari full; delta `0.1.10 -> 0.1.11`: 4 file dipatch, 1195 tidak berubah), SHA-256 `58767CC13F8CEEA5719DD3212DDAC6D6A9ED527EDEE91FA6F23EFFDCBF66993B`
+  - `Origo.Preview-preview-Setup.exe` — 56.03 MiB, SHA-256 `FB00BD7782C953D612402026434E003912429343A599A695DBE666833EFC7AA8`
+
 ## Dukungan port printer jaringan IPP/HTTP & SMB (`print-helper.ps1`)
 
 Verifikasi dijalankan dalam mode pengembangan (`--locked --offline`, tanpa build release/installer):
