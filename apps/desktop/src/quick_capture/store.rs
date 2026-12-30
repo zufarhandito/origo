@@ -617,16 +617,24 @@ pub struct OcrTxtOptions {
     pub include_headers: bool,
 }
 
-/// Run offline OCR across all captured screenshots and save a clean UTF-8 `.txt` ready for AI study.
-pub fn export_session_ocr_txt(
+#[derive(Clone, Debug)]
+pub struct OcrTextResult {
+    pub text: String,
+    pub total_items: usize,
+    pub non_empty_items: usize,
+    pub chars: usize,
+}
+
+/// Run offline OCR across all captured screenshots and return combined UTF-8 text
+/// (reused by both `.txt` file export and one-click clipboard copy).
+pub fn ocr_session_to_text(
     store: &CaptureSessionStore,
     items: &[CaptureItemMeta],
     recognizer: &impl Recognizer,
     options: OcrTxtOptions,
-    destination: &Path,
     control: &ExportControl,
     mut on_progress: impl FnMut(usize, usize),
-) -> anyhow::Result<OcrTxtReport> {
+) -> anyhow::Result<OcrTextResult> {
     anyhow::ensure!(!items.is_empty(), "Belum ada tangkapan soal untuk di-OCR.");
     let total = items.len();
     let mut sections = Vec::with_capacity(total);
@@ -666,13 +674,32 @@ pub fn export_session_ocr_txt(
         format!("{}\n", sections.join("\n\n"))
     };
     let chars = full_text.chars().count();
-    let (saved, _) = write_text_file_no_clobber(destination, &full_text, control)
-        .map_err(|e| anyhow::anyhow!("{e}"))?;
-    Ok(OcrTxtReport {
-        destination: saved,
+    Ok(OcrTextResult {
+        text: full_text,
         total_items: total,
         non_empty_items,
         chars,
+    })
+}
+
+/// Run offline OCR across all captured screenshots and save a clean UTF-8 `.txt` ready for AI study.
+pub fn export_session_ocr_txt(
+    store: &CaptureSessionStore,
+    items: &[CaptureItemMeta],
+    recognizer: &impl Recognizer,
+    options: OcrTxtOptions,
+    destination: &Path,
+    control: &ExportControl,
+    on_progress: impl FnMut(usize, usize),
+) -> anyhow::Result<OcrTxtReport> {
+    let result = ocr_session_to_text(store, items, recognizer, options, control, on_progress)?;
+    let (saved, _) = write_text_file_no_clobber(destination, &result.text, control)
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    Ok(OcrTxtReport {
+        destination: saved,
+        total_items: result.total_items,
+        non_empty_items: result.non_empty_items,
+        chars: result.chars,
     })
 }
 
@@ -857,6 +884,33 @@ mod tests {
         )?;
         assert!(saved.join("soal-0001.jpg").is_file());
         assert!(saved.join("soal-0002.jpg").is_file());
+        Ok(())
+    }
+
+    #[test]
+    fn ocr_session_to_text_supports_clipboard_mode_without_headers() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = CaptureSessionStore::from_root(dir.path().join("quick-capture"));
+        let mut data = store.load();
+        store.add_capture(&mut data, &solid_frame(40, 30, 255, 255, 255), true)?;
+
+        let control = ExportControl::with_budget(std::time::Duration::from_secs(30));
+        let res = ocr_session_to_text(
+            &store,
+            &data.items,
+            &MockRecognizer,
+            OcrTxtOptions {
+                language: Language::IndonesianEnglish,
+                include_headers: false,
+            },
+            &control,
+            |_, _| {},
+        )?;
+        assert_eq!(res.total_items, 1);
+        assert_eq!(res.non_empty_items, 1);
+        assert!(!res.text.contains("=== Soal"));
+        assert!(res.text.contains("Pancasila adalah\nA. Dasar"));
+        assert!(res.chars > 0);
         Ok(())
     }
 }

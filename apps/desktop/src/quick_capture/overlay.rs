@@ -5,7 +5,12 @@ use super::win_capture::{
 use gpui::{
     AnyWindowHandle, App, Bounds, Context, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, RenderImage, Window, WindowBounds,
-    WindowDecorations, WindowKind, WindowOptions, div, prelude::*, px, rgba,
+    WindowDecorations, WindowKind, WindowOptions,
+    assets::IconName,
+    component::{Icon, Sizable},
+    div,
+    prelude::*,
+    px, rgba,
 };
 use std::sync::Arc;
 
@@ -15,6 +20,7 @@ pub struct RegionPickerOverlay {
     monitor_index: usize,
     frame: CapturedFrame,
     image: Option<Arc<RenderImage>>,
+    previous_region: Option<CaptureRegion>,
     focus: FocusHandle,
     drag_start: Option<Point<Pixels>>,
     drag_current: Option<Point<Pixels>>,
@@ -26,6 +32,7 @@ impl RegionPickerOverlay {
     pub fn open(
         monitor_index: usize,
         frame: CapturedFrame,
+        previous_region: Option<CaptureRegion>,
         on_complete: RegionCallback,
         cx: &mut App,
     ) -> anyhow::Result<AnyWindowHandle> {
@@ -74,6 +81,7 @@ impl RegionPickerOverlay {
                         monitor_index: monitor_index.max(1),
                         frame,
                         image,
+                        previous_region,
                         focus,
                         drag_start: None,
                         drag_current: None,
@@ -167,6 +175,24 @@ impl Render for RegionPickerOverlay {
             .and_then(|rect| self.map_to_region(rect, window))
             .map(|r| format!("{} × {} px", r.width, r.height));
 
+        let previous_rect = self
+            .previous_region
+            .filter(|r| {
+                r.monitor_index == self.monitor_index
+                    && self.frame.width > 0
+                    && self.frame.height > 0
+            })
+            .map(|r| {
+                let sx = vp_w / (self.frame.width as f32);
+                let sy = vp_h / (self.frame.height as f32);
+                (
+                    r.x as f32 * sx,
+                    r.y as f32 * sy,
+                    (r.width as f32 * sx).max(4.0),
+                    (r.height as f32 * sy).max(4.0),
+                )
+            });
+
         let scrim = rgba(0x0000_008c);
 
         div()
@@ -231,7 +257,33 @@ impl Render for RegionPickerOverlay {
                 )
             })
             .when(selection.is_none(), |el| {
-                el.child(div().absolute().inset_0().bg(scrim))
+                el.child(div().absolute().inset_0().bg(scrim)).when_some(
+                    previous_rect,
+                    |el, (x, y, w, h)| {
+                        el.child(
+                            div()
+                                .absolute()
+                                .left(px(x))
+                                .top(px(y))
+                                .w(px(w))
+                                .h(px(h))
+                                .border_2()
+                                .border_dashed()
+                                .border_color(rgba(0x38bd_f899))
+                                .bg(rgba(0x38bd_f818))
+                                .child(
+                                    div()
+                                        .px_2()
+                                        .py_0p5()
+                                        .rounded_br_md()
+                                        .bg(rgba(0x0f17_2acc))
+                                        .text_xs()
+                                        .text_color(gpui::rgb(0xbae6fd))
+                                        .child("Area terkunci sebelumnya"),
+                                ),
+                        )
+                    },
+                )
             })
             .when_some(selection, |el, (x, y, w, h)| {
                 let right_x = (x + w).min(vp_w);
@@ -317,16 +369,57 @@ impl Render for RegionPickerOverlay {
                     .justify_center()
                     .child(
                         div()
-                            .px_4()
+                            .px_3p5()
                             .py_2()
                             .rounded_lg()
-                            .bg(rgba(0x0f17_2ae6))
+                            .bg(rgba(0x0f17_2af0))
                             .border_1()
                             .border_color(rgba(0x38bd_f888))
-                            .text_sm()
+                            .flex()
+                            .items_center()
+                            .gap_2p5()
+                            .text_xs()
                             .text_color(gpui::rgb(0xf8fafc))
                             .child(
-                                "Drag untuk kunci & jepret area soal · Enter = layar penuh · Esc / Klik kanan = batal",
+                                Icon::new(IconName::Crop)
+                                    .small()
+                                    .text_color(gpui::rgb(0x38bdf8)),
+                            )
+                            .child("Drag untuk kunci & jepret area soal")
+                            .child(div().w(px(1.)).h(px(14.)).bg(rgba(0x94a3_b844)))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .px_1p5()
+                                            .py_0p5()
+                                            .rounded_sm()
+                                            .bg(rgba(0x3341_55cc))
+                                            .text_color(gpui::rgb(0xe2e8f0))
+                                            .child("Enter"),
+                                    )
+                                    .child(
+                                        div().text_color(gpui::rgb(0xcbd5e1)).child("Layar penuh"),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .px_1p5()
+                                            .py_0p5()
+                                            .rounded_sm()
+                                            .bg(rgba(0x3341_55cc))
+                                            .text_color(gpui::rgb(0xe2e8f0))
+                                            .child("Esc"),
+                                    )
+                                    .child(div().text_color(gpui::rgb(0xcbd5e1)).child("Batal")),
                             ),
                     ),
             )

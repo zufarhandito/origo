@@ -49,13 +49,6 @@ impl HotkeyPreset {
             _ => Self::F9,
         }
     }
-
-    pub fn toggle(self) -> Self {
-        match self {
-            Self::F9 => Self::AltShiftC,
-            Self::AltShiftC => Self::F9,
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

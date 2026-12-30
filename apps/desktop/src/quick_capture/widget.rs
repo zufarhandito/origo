@@ -1,25 +1,48 @@
 //! Always-on-top floating Quick Capture pill & expandable drawer window.
+//!
+//! Redesigned around four clean functional categories using GPUI-Kit components:
+//! 1. Floating Pill Bar — core capture trigger, area status, drawer shortcuts, window controls.
+//! 2. Feedback Strip — live export progress bar (`Progress` + `Spinner`) or semantic banner with 1-click Undo / Duplicate action.
+//! 3. Expandable Drawer (`TabBar::segmented`):
+//!    - Tangkapan (List, inline preview with Prev/Next/Retake/Delete, safe clear confirmation)
+//!    - Ekspor (single segmented format picker: PDF / Gambar / OCR Teks + OCR-to-Clipboard)
+//!    - Pengaturan (Area & Monitor, Global Hotkey presets, Anti-duplicate `Switch`, Session storage info)
 use super::{
     overlay::RegionPickerOverlay,
     store::{
         AddItemOutcome, CaptureSessionData, CaptureSessionStore, ImageFolderFormat,
         MAX_CAPTURE_ITEMS, OcrTxtOptions, PdfExportPreset, export_session_ocr_txt,
-        export_session_to_images, export_session_to_pdf,
+        export_session_to_images, export_session_to_pdf, ocr_session_to_text,
     },
     win_capture::{
-        CaptureRegion, CapturedFrame, GlobalHotkeyListener, HotkeyAction, WindowDrag,
+        CaptureRegion, CapturedFrame, GlobalHotkeyListener, HotkeyAction, HotkeyPreset, WindowDrag,
         capture_monitor_rgba, configure_floating_hwnd, crop_rgba, monitor_count,
         restore_window_from_minimized, rgba_to_render_image,
     },
 };
 use crate::shell::WindowShell;
 use gpui::{
-    AnyWindowHandle, App, Bounds, Context, FocusHandle, MouseButton, MouseMoveEvent,
-    PathPromptOptions, Render, RenderImage, WeakEntity, Window, WindowBounds, WindowDecorations,
-    WindowKind, WindowOptions,
+    AnyWindowHandle, App, Bounds, ClipboardItem, Context, FocusHandle, Hsla, MouseButton,
+    MouseMoveEvent, PathPromptOptions, Render, RenderImage, WeakEntity, Window, WindowBounds,
+    WindowDecorations, WindowKind, WindowOptions,
+    assets::IconName,
     component::{
-        ActiveTheme, Disableable, Selectable, Sizable,
-        button::{Button, ButtonVariants},
+        ActiveTheme, Disableable, Icon, Selectable, Sizable, StyledExt,
+        alert::Alert,
+        button::{Button, ButtonGroup, ButtonVariants},
+        empty::{
+            Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant,
+            EmptyTitle,
+        },
+        group_box::{GroupBox, GroupBoxVariants},
+        h_flex,
+        progress::Progress,
+        separator::Separator,
+        spinner::Spinner,
+        switch::Switch,
+        tab::{Tab, TabBar},
+        tag::Tag,
+        v_flex,
     },
     div,
     prelude::*,
@@ -38,16 +61,35 @@ use std::{
     time::Duration,
 };
 
-const PILL_WIDTH: f32 = 388.0;
-const PILL_HEIGHT_COMPACT: f32 = 52.0;
-const PILL_HEIGHT_BANNER: f32 = 90.0;
-const DRAWER_WIDTH: f32 = 412.0;
-const DRAWER_HEIGHT: f32 = 584.0;
+const WIDGET_WIDTH: f32 = 456.0;
+const PILL_HEIGHT_COMPACT: f32 = 50.0;
+const PILL_HEIGHT_BANNER: f32 = 96.0;
+const PILL_HEIGHT_PROGRESS: f32 = 104.0;
+const DRAWER_HEIGHT: f32 = 608.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum DrawerTab {
     List,
     Export,
+    Settings,
+}
+
+impl DrawerTab {
+    fn index(self) -> usize {
+        match self {
+            Self::List => 0,
+            Self::Export => 1,
+            Self::Settings => 2,
+        }
+    }
+
+    fn from_index(ix: usize) -> Self {
+        match ix {
+            1 => Self::Export,
+            2 => Self::Settings,
+            _ => Self::List,
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -62,6 +104,7 @@ enum BannerTone {
 struct StatusBanner {
     tone: BannerTone,
     text: String,
+    undoable: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -69,6 +112,17 @@ enum ExportKind {
     Pdf,
     Images,
     OcrTxt,
+    OcrClipboard,
+}
+
+impl ExportKind {
+    fn tab_index(self) -> usize {
+        match self {
+            Self::Pdf => 0,
+            Self::Images => 1,
+            Self::OcrTxt | Self::OcrClipboard => 2,
+        }
+    }
 }
 
 struct ActiveExport {
@@ -79,6 +133,12 @@ struct ActiveExport {
 }
 
 impl ActiveExport {
+    fn progress_pct(&self) -> f32 {
+        let total = self.total.max(1);
+        let done = self.done.load(Ordering::SeqCst).min(total);
+        (done as f32 / total as f32) * 100.0
+    }
+
     fn label(&self) -> String {
         let done = self.done.load(Ordering::SeqCst);
         let total = self.total;
@@ -86,6 +146,7 @@ impl ActiveExport {
             ExportKind::Pdf => format!("Menyusun PDF ({done}/{total})…"),
             ExportKind::Images => format!("Menyimpan gambar ({done}/{total})…"),
             ExportKind::OcrTxt => format!("OCR soal ke TXT ({done}/{total})…"),
+            ExportKind::OcrClipboard => format!("OCR soal ke Clipboard ({done}/{total})…"),
         }
     }
 }
@@ -108,6 +169,7 @@ pub struct QuickCaptureWidget {
     focus: FocusHandle,
     expanded: bool,
     tab: DrawerTab,
+    export_mode: ExportKind,
     capturing: bool,
     picking_region: bool,
     retake_target: Option<usize>,
@@ -137,13 +199,13 @@ impl QuickCaptureWidget {
         let origin = if let Some(display) = primary {
             let b = display.bounds();
             gpui::point(
-                b.origin.x + b.size.width - px(PILL_WIDTH + 24.0),
+                b.origin.x + b.size.width - px(WIDGET_WIDTH + 24.0),
                 b.origin.y + px(24.0),
             )
         } else {
             gpui::point(px(64.0), px(24.0))
         };
-        let bounds = Bounds::new(origin, size(px(PILL_WIDTH), px(PILL_HEIGHT_COMPACT)));
+        let bounds = Bounds::new(origin, size(px(WIDGET_WIDTH), px(PILL_HEIGHT_COMPACT)));
 
         let (handle, view) = gpui_kit::open_window(
             WindowOptions {
@@ -172,17 +234,19 @@ impl QuickCaptureWidget {
                         Some(StatusBanner {
                             tone: BannerTone::Warning,
                             text: format!(
-                                "Hotkey {} dipakai aplikasi lain — ubah di drawer.",
+                                "Hotkey {} bentrok — ganti di tab Pengaturan.",
                                 data.hotkey.label()
                             ),
+                            undoable: false,
                         })
                     } else if data.region.is_none() {
                         Some(StatusBanner {
                             tone: BannerTone::Info,
                             text: format!(
-                                "Pilih Area sekali, lalu tekan {} untuk jepret cepat.",
+                                "Klik Pilih Area sekali, lalu tekan {} untuk jepret cepat.",
                                 data.hotkey.label()
                             ),
+                            undoable: false,
                         })
                     } else {
                         None
@@ -211,6 +275,7 @@ impl QuickCaptureWidget {
                         focus,
                         expanded: false,
                         tab: DrawerTab::List,
+                        export_mode: ExportKind::Pdf,
                         capturing: false,
                         picking_region: false,
                         retake_target: None,
@@ -277,14 +342,13 @@ impl QuickCaptureWidget {
 
     fn desired_window_size(&self) -> (f32, f32) {
         if self.expanded {
-            (DRAWER_WIDTH, DRAWER_HEIGHT)
-        } else if self.banner.is_some()
-            || self.pending_duplicate.is_some()
-            || self.active_export.is_some()
-        {
-            (PILL_WIDTH, PILL_HEIGHT_BANNER)
+            (WIDGET_WIDTH, DRAWER_HEIGHT)
+        } else if self.active_export.is_some() {
+            (WIDGET_WIDTH, PILL_HEIGHT_PROGRESS)
+        } else if self.banner.is_some() || self.pending_duplicate.is_some() {
+            (WIDGET_WIDTH, PILL_HEIGHT_BANNER)
         } else {
-            (PILL_WIDTH, PILL_HEIGHT_COMPACT)
+            (WIDGET_WIDTH, PILL_HEIGHT_COMPACT)
         }
     }
 
@@ -303,6 +367,16 @@ impl QuickCaptureWidget {
         self.banner = Some(StatusBanner {
             tone,
             text: text.into(),
+            undoable: false,
+        });
+        self.sync_window_size(window);
+    }
+
+    fn set_undoable_banner(&mut self, text: impl Into<String>, window: &mut Window) {
+        self.banner = Some(StatusBanner {
+            tone: BannerTone::Success,
+            text: text.into(),
+            undoable: true,
         });
         self.sync_window_size(window);
     }
@@ -335,6 +409,15 @@ impl QuickCaptureWidget {
         self.confirm_clear = false;
         self.sync_window_size(window);
         if self.expanded && self.tab == DrawerTab::List {
+            self.ensure_thumbs_loaded(cx);
+        }
+        cx.notify();
+    }
+
+    fn switch_drawer_tab(&mut self, target: DrawerTab, cx: &mut Context<Self>) {
+        self.tab = target;
+        self.confirm_clear = false;
+        if target == DrawerTab::List {
             self.ensure_thumbs_loaded(cx);
         }
         cx.notify();
@@ -439,10 +522,11 @@ impl QuickCaptureWidget {
         self.pending_duplicate = None;
         self.confirm_clear = false;
         let monitor_index = self.data.monitor_index;
+        let previous_region = self.data.region;
         let widget_window = window.window_handle();
         self.set_banner(
             BannerTone::Info,
-            "Membekukan layar untuk pilih area…",
+            "Membekukan layar untuk memilih area soal…",
             window,
         );
         cx.notify();
@@ -462,6 +546,7 @@ impl QuickCaptureWidget {
                             let opened = RegionPickerOverlay::open(
                                 monitor_index,
                                 frame,
+                                previous_region,
                                 Box::new(move |picked, cx| {
                                     let _ = win_for_cb.update(cx, |_, window, cx| {
                                         let _ = weak.update(cx, |this, cx| {
@@ -513,6 +598,20 @@ impl QuickCaptureWidget {
         .detach();
     }
 
+    fn reset_region(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.capturing || self.picking_region || self.active_export.is_some() {
+            return;
+        }
+        self.data.region = None;
+        let _ = self.store.save(&self.data);
+        self.set_banner(
+            BannerTone::Info,
+            "Kunci area dilepas. Pilih area baru sebelum menjepret.",
+            window,
+        );
+        cx.notify();
+    }
+
     fn commit_captured_frame(
         &mut self,
         frame: CapturedFrame,
@@ -533,7 +632,7 @@ impl QuickCaptureWidget {
                     self.set_banner(
                         BannerTone::Success,
                         format!(
-                            "Soal #{} di-retake ({}×{} px).",
+                            "Soal #{} diperbarui ({}×{} px).",
                             index + 1,
                             meta.width,
                             meta.height
@@ -553,10 +652,9 @@ impl QuickCaptureWidget {
                 self.pending_duplicate = None;
                 self.ensure_thumb_loaded(meta.id, cx);
                 let count = self.data.items.len();
-                self.set_banner(
-                    BannerTone::Success,
+                self.set_undoable_banner(
                     format!(
-                        "Tersimpan Soal #{count} ({}×{} px) · {} untuk lanjut",
+                        "Tersimpan Soal #{count} ({}×{} px) · tekan {}",
                         meta.width,
                         meta.height,
                         self.data.hotkey.label()
@@ -677,8 +775,16 @@ impl QuickCaptureWidget {
         cx.notify();
     }
 
-    fn toggle_hotkey_preset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.data.hotkey = self.data.hotkey.toggle();
+    fn set_hotkey_preset(
+        &mut self,
+        preset: HotkeyPreset,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.data.hotkey == preset && self.hotkeys.status().capture_ok {
+            return;
+        }
+        self.data.hotkey = preset;
         let _ = self.store.save(&self.data);
         self.hotkeys = GlobalHotkeyListener::start(self.data.hotkey);
         let status = self.hotkeys.status();
@@ -686,7 +792,7 @@ impl QuickCaptureWidget {
             self.set_banner(
                 BannerTone::Success,
                 format!(
-                    "Hotkey aktif: {} (Area: Alt+Shift+R)",
+                    "Hotkey jepret aktif: {} (Area: Alt+Shift+R)",
                     self.data.hotkey.label()
                 ),
                 window,
@@ -695,7 +801,7 @@ impl QuickCaptureWidget {
             self.set_banner(
                 BannerTone::Warning,
                 format!(
-                    "Hotkey {} gagal didaftarkan (bentrok dengan aplikasi lain).",
+                    "Hotkey {} bentrok dengan aplikasi lain.",
                     self.data.hotkey.label()
                 ),
                 window,
@@ -704,24 +810,33 @@ impl QuickCaptureWidget {
         cx.notify();
     }
 
-    fn toggle_duplicate_guard(&mut self, cx: &mut Context<Self>) {
-        self.data.duplicate_guard = !self.data.duplicate_guard;
+    fn set_duplicate_guard(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.data.duplicate_guard == enabled {
+            return;
+        }
+        self.data.duplicate_guard = enabled;
         let _ = self.store.save(&self.data);
         cx.notify();
     }
 
-    fn cycle_monitor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn select_monitor(
+        &mut self,
+        monitor_index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let total = monitor_count();
-        if total <= 1 {
+        let target = monitor_index.clamp(1, total.max(1));
+        if self.data.monitor_index == target {
             return;
         }
-        self.data.monitor_index = (self.data.monitor_index % total) + 1;
+        self.data.monitor_index = target;
         self.data.region = None;
         let _ = self.store.save(&self.data);
         self.set_banner(
             BannerTone::Info,
             format!(
-                "Target berpindah ke Layar {}. Klik Area untuk mengunci area soal.",
+                "Target berpindah ke Layar {}. Klik Pilih Area untuk mengunci area soal.",
                 self.data.monitor_index
             ),
             window,
@@ -735,6 +850,25 @@ impl QuickCaptureWidget {
             cx.notify();
             return;
         }
+        self.load_preview_id(id, cx);
+    }
+
+    fn step_preview(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let Some((current_id, _)) = self.preview.as_ref() else {
+            return;
+        };
+        let Some(pos) = self.data.items.iter().position(|i| i.id == *current_id) else {
+            return;
+        };
+        let next = pos as isize + delta;
+        if next < 0 || (next as usize) >= self.data.items.len() {
+            return;
+        }
+        let target_id = self.data.items[next as usize].id;
+        self.load_preview_id(target_id, cx);
+    }
+
+    fn load_preview_id(&mut self, id: u64, cx: &mut Context<Self>) {
         let store = self.store.clone();
         let task = cx.background_executor().spawn(async move {
             let frame = store.load_item_rgba(id).ok()?;
@@ -743,8 +877,10 @@ impl QuickCaptureWidget {
         cx.spawn(async move |this, cx| {
             if let Some(image) = task.await {
                 let _ = this.update(cx, |this, cx| {
-                    this.preview = Some((id, image));
-                    cx.notify();
+                    if this.data.items.iter().any(|item| item.id == id) {
+                        this.preview = Some((id, image));
+                        cx.notify();
+                    }
                 });
             }
         })
@@ -1118,12 +1254,420 @@ impl QuickCaptureWidget {
         .detach();
     }
 
+    fn start_copy_ocr_clipboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.active_export.is_some() || self.data.items.is_empty() {
+            return;
+        }
+        let items = self.data.items.clone();
+        let total = items.len();
+        let done = Arc::new(AtomicUsize::new(0));
+        let control = ExportControl::with_budget(Duration::from_secs(1800));
+        self.active_export = Some(ActiveExport {
+            kind: ExportKind::OcrClipboard,
+            total,
+            done: done.clone(),
+            control: control.clone(),
+        });
+        self.sync_window_size(window);
+        cx.notify();
+
+        let store = self.store.clone();
+        let sidecars = self.sidecars.clone();
+        let language = self.ocr_language;
+        let headers = self.ocr_headers;
+        let widget_window = window.window_handle();
+
+        let task = cx.background_executor().spawn(async move {
+            let tesseract = Tesseract::new(&sidecars);
+            ocr_session_to_text(
+                &store,
+                &items,
+                &tesseract,
+                OcrTxtOptions {
+                    language,
+                    include_headers: headers,
+                },
+                &control,
+                |n, _| {
+                    done.store(n, Ordering::SeqCst);
+                },
+            )
+        });
+
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = widget_window.update(cx, |_, window, cx| {
+                let _ = this.update(cx, |this, cx| {
+                    this.active_export = None;
+                    match result {
+                        Ok(res) => {
+                            if res.text.trim().is_empty() {
+                                this.set_banner(
+                                    BannerTone::Warning,
+                                    "Tidak ada teks terdeteksi untuk disalin.",
+                                    window,
+                                );
+                            } else {
+                                cx.write_to_clipboard(ClipboardItem::new_string(res.text));
+                                this.set_banner(
+                                    BannerTone::Success,
+                                    format!(
+                                        "Teks OCR disalin ke clipboard ({}/{} soal · {} kar)",
+                                        res.non_empty_items, res.total_items, res.chars
+                                    ),
+                                    window,
+                                );
+                            }
+                        }
+                        Err(err) => {
+                            this.set_banner(BannerTone::Error, format!("{err}"), window);
+                        }
+                    }
+                    cx.notify();
+                });
+            });
+        })
+        .detach();
+    }
+
     fn cancel_export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(active) = &self.active_export {
             active.control.cancel();
-            self.set_banner(BannerTone::Info, "Membatalkan ekspor…", window);
+            self.set_banner(BannerTone::Info, "Membatalkan proses ekspor…", window);
             cx.notify();
         }
+    }
+
+    fn render_pill_bar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let colors = theme.colors;
+        let count = self.data.items.len();
+        let region_locked = self.data.region.is_some();
+        let busy = self.capturing || self.picking_region || self.active_export.is_some();
+        let hotkey_label = self.data.hotkey.label();
+        let dragging = self.drag.is_some();
+        let has_below = self.expanded
+            || self.banner.is_some()
+            || self.pending_duplicate.is_some()
+            || self.active_export.is_some();
+
+        let primary_label = if self.capturing {
+            "Tangkap…".to_string()
+        } else if region_locked {
+            if self.data.hotkey == HotkeyPreset::F9 {
+                "Jepret · F9".to_string()
+            } else {
+                "Jepret".to_string()
+            }
+        } else {
+            "Pilih Area".to_string()
+        };
+
+        let area_tooltip = match self.data.region {
+            Some(r) => format!(
+                "Area terkunci: {}×{} px · Layar {} (klik untuk ubah · Alt+Shift+R)",
+                r.width, r.height, r.monitor_index
+            ),
+            None => "Pilih & kunci area soal (Alt+Shift+R)".to_string(),
+        };
+
+        let count_active = self.expanded && self.tab == DrawerTab::List;
+        let export_active = self.expanded && self.tab == DrawerTab::Export;
+        let settings_active = self.expanded && self.tab == DrawerTab::Settings;
+
+        h_flex()
+            .h(px(PILL_HEIGHT_COMPACT))
+            .px_2()
+            .gap_1()
+            .border_b_1()
+            .border_color(if has_below {
+                colors.border
+            } else {
+                gpui::transparent_black()
+            })
+            // 1. Drag handle
+            .child(
+                div()
+                    .id("qc-drag-handle")
+                    .w(px(22.))
+                    .h(px(32.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_sm()
+                    .when(dragging, |el| el.cursor_grabbing().bg(colors.secondary))
+                    .when(!dragging, |el| el.cursor_grab())
+                    .hover(|el| el.bg(colors.secondary))
+                    .child(
+                        Icon::new(IconName::GripVertical)
+                            .xsmall()
+                            .text_color(colors.muted_foreground),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, window, cx| {
+                            this.drag = WindowDrag::begin(window);
+                            cx.stop_propagation();
+                            cx.notify();
+                        }),
+                    ),
+            )
+            // 2. Primary Capture CTA
+            .child(
+                Button::new("qc-capture-btn")
+                    .primary()
+                    .small()
+                    .when(self.capturing, |btn| btn.loading(true))
+                    .when(!self.capturing, |btn| {
+                        btn.icon(if region_locked {
+                            IconName::Camera
+                        } else {
+                            IconName::Crop
+                        })
+                    })
+                    .label(primary_label)
+                    .tooltip(if region_locked {
+                        format!("Jepret area terkunci sekarang ({hotkey_label})")
+                    } else {
+                        "Drag area soal pertama kali untuk mengunci kotak jepret".into()
+                    })
+                    .disabled(busy)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.trigger_quick_capture(window, cx);
+                    })),
+            )
+            // 3. Area Lock Status / Re-pick trigger
+            .child(
+                Button::new("qc-area-btn")
+                    .small()
+                    .outline()
+                    .selected(region_locked)
+                    .icon(if region_locked {
+                        IconName::Focus
+                    } else {
+                        IconName::Crosshair
+                    })
+                    .tooltip(area_tooltip)
+                    .disabled(busy)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.start_region_picker(None, window, cx);
+                    })),
+            )
+            .child(Separator::vertical().h(px(20.)).mx_0p5())
+            // 4. Drawer Navigation Shortcuts
+            .child(
+                Button::new("qc-count-btn")
+                    .small()
+                    .when(count_active, |b| b.outline().selected(true))
+                    .when(!count_active, |b| b.ghost())
+                    .icon(IconName::Images)
+                    .label(format!("{count}"))
+                    .tooltip(format!("Daftar tangkapan ({count} soal)"))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.toggle_drawer(Some(DrawerTab::List), window, cx);
+                    })),
+            )
+            .child(
+                Button::new("qc-export-tab-btn")
+                    .small()
+                    .when(export_active, |b| b.outline().selected(true))
+                    .when(!export_active, |b| b.ghost())
+                    .icon(IconName::FileOutput)
+                    .label("Ekspor")
+                    .tooltip("Ekspor ke PDF, Folder Gambar, atau OCR Teks")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.toggle_drawer(Some(DrawerTab::Export), window, cx);
+                    })),
+            )
+            .child(
+                Button::new("qc-settings-tab-btn")
+                    .small()
+                    .when(settings_active, |b| b.outline().selected(true))
+                    .when(!settings_active, |b| b.ghost())
+                    .icon(IconName::Settings2)
+                    .tooltip("Pengaturan hotkey, layar, dan anti-duplikat")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.toggle_drawer(Some(DrawerTab::Settings), window, cx);
+                    })),
+            )
+            // Draggable spacer
+            .child(
+                div()
+                    .id("qc-drag-spacer")
+                    .flex_1()
+                    .min_w(px(6.))
+                    .h_full()
+                    .when(dragging, |el| el.cursor_grabbing())
+                    .when(!dragging, |el| el.cursor_grab())
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, window, cx| {
+                            this.drag = WindowDrag::begin(window);
+                            cx.stop_propagation();
+                            cx.notify();
+                        }),
+                    ),
+            )
+            .child(Separator::vertical().h(px(20.)).mx_0p5())
+            // 5. Window controls
+            .child(
+                Button::new("qc-restore-origo")
+                    .ghost()
+                    .xsmall()
+                    .icon(IconName::AppWindow)
+                    .tooltip("Tampilkan kembali jendela utama Origo")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.restore_origo(cx);
+                    })),
+            )
+            .child(
+                Button::new("qc-toggle-drawer")
+                    .ghost()
+                    .xsmall()
+                    .icon(if self.expanded {
+                        IconName::ChevronUp
+                    } else {
+                        IconName::ChevronDown
+                    })
+                    .tooltip(if self.expanded {
+                        "Lipat panel ke pill ringkas"
+                    } else {
+                        "Buka panel detail"
+                    })
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.toggle_drawer(None, window, cx);
+                    })),
+            )
+            .child(
+                Button::new("qc-close-btn")
+                    .ghost()
+                    .xsmall()
+                    .icon(IconName::X)
+                    .tooltip("Tutup widget Capture & kembali ke Origo")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.close_widget(window, cx);
+                    })),
+            )
+    }
+
+    fn render_feedback_strip(&mut self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let theme = cx.theme();
+        let colors = theme.colors;
+
+        if let Some(active) = &self.active_export {
+            let label = active.label();
+            let pct = active.progress_pct();
+            let pct_text = format!("{:.0}%", pct);
+
+            return Some(
+                v_flex()
+                    .px_3()
+                    .py_2()
+                    .gap_1p5()
+                    .bg(colors.secondary)
+                    .border_b_1()
+                    .border_color(colors.border)
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .child(Spinner::new().xsmall().color(colors.primary))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_xs()
+                                    .font_medium()
+                                    .text_color(colors.foreground)
+                                    .truncate()
+                                    .child(label),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(colors.muted_foreground)
+                                    .child(pct_text),
+                            )
+                            .child(
+                                Button::new("qc-cancel-export")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("Batal")
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.cancel_export(window, cx);
+                                    })),
+                            ),
+                    )
+                    .child(Progress::new("qc-export-progress").xsmall().value(pct))
+                    .into_any_element(),
+            );
+        }
+
+        let banner = self.banner.clone()?;
+        let has_dup = self.pending_duplicate.is_some();
+        let can_undo = banner.undoable && !self.data.items.is_empty() && !self.capturing;
+        let (icon, accent): (IconName, Hsla) = match banner.tone {
+            BannerTone::Error => (IconName::CircleX, theme.danger),
+            BannerTone::Warning => (IconName::TriangleAlert, theme.warning),
+            BannerTone::Success => (IconName::CircleCheck, theme.success),
+            BannerTone::Info => (IconName::Info, theme.info),
+        };
+        let bg = accent.opacity(if theme.is_dark() { 0.14 } else { 0.08 });
+
+        Some(
+            h_flex()
+                .px_3()
+                .py_1p5()
+                .gap_2()
+                .bg(bg)
+                .border_b_1()
+                .border_color(colors.border)
+                .child(Icon::new(icon).xsmall().text_color(accent).flex_shrink_0())
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_xs()
+                        .text_color(colors.foreground)
+                        .truncate()
+                        .child(banner.text),
+                )
+                .when(can_undo, |row| {
+                    row.child(
+                        Button::new("qc-banner-undo")
+                            .outline()
+                            .xsmall()
+                            .icon(IconName::Undo2)
+                            .label("Undo")
+                            .tooltip("Batalkan jepretan terakhir")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.undo_last(window, cx);
+                            })),
+                    )
+                })
+                .when(has_dup, |row| {
+                    row.child(
+                        Button::new("qc-force-dup")
+                            .outline()
+                            .xsmall()
+                            .label("Tetap Simpan")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.force_save_duplicate(window, cx);
+                            })),
+                    )
+                })
+                .child(
+                    Button::new("qc-dismiss-banner")
+                        .ghost()
+                        .xsmall()
+                        .icon(IconName::X)
+                        .tooltip("Tutup notifikasi")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.clear_banner(window);
+                            cx.notify();
+                        })),
+                )
+                .into_any_element(),
+        )
     }
 
     fn render_list_tab(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1140,41 +1684,141 @@ impl QuickCaptureWidget {
                 .map(|(idx, item)| (idx, item.width, item.height, img.clone()))
         });
 
-        let mut list = div()
+        let area_tag = match self.data.region {
+            Some(r) => Tag::success().outline().small().child(
+                h_flex()
+                    .gap_1()
+                    .child(Icon::new(IconName::Focus).xsmall())
+                    .child(format!(
+                        "{}×{} · Layar {}",
+                        r.width, r.height, r.monitor_index
+                    )),
+            ),
+            None => Tag::warning().outline().small().child(
+                h_flex()
+                    .gap_1()
+                    .child(Icon::new(IconName::Crosshair).xsmall())
+                    .child("Area belum dikunci"),
+            ),
+        };
+
+        let list_toolbar = h_flex()
+            .gap_1p5()
+            .justify_between()
+            .child(
+                h_flex().gap_1().min_w_0().child(area_tag).child(
+                    Button::new("qc-list-repick")
+                        .ghost()
+                        .xsmall()
+                        .icon(IconName::Crop)
+                        .tooltip("Pilih ulang area soal (Alt+Shift+R)")
+                        .disabled(busy)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.start_region_picker(None, window, cx);
+                        })),
+                ),
+            )
+            .child(
+                h_flex()
+                    .gap_1()
+                    .when(!self.confirm_clear, |row| {
+                        row.child(
+                            Button::new("qc-undo-btn")
+                                .ghost()
+                                .xsmall()
+                                .icon(IconName::Undo2)
+                                .label("Undo")
+                                .tooltip("Hapus tangkapan terakhir")
+                                .disabled(count == 0 || busy)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.undo_last(window, cx);
+                                })),
+                        )
+                        .child(
+                            Button::new("qc-clear-ask")
+                                .ghost()
+                                .xsmall()
+                                .icon(IconName::Trash)
+                                .tooltip("Kosongkan semua tangkapan sesi ini")
+                                .disabled(count == 0 || busy)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.confirm_clear = true;
+                                    cx.notify();
+                                })),
+                        )
+                    })
+                    .when(self.confirm_clear, |row| {
+                        row.child(
+                            Button::new("qc-clear-cancel")
+                                .ghost()
+                                .xsmall()
+                                .label("Batal")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.confirm_clear = false;
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            Button::new("qc-clear-yes")
+                                .danger()
+                                .xsmall()
+                                .icon(IconName::Trash)
+                                .label("Hapus Semua")
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.clear_all_items(window, cx);
+                                })),
+                        )
+                    }),
+            );
+
+        let mut list = v_flex()
             .id("qc-items-scroll")
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .flex()
-            .flex_col()
             .gap_1p5()
             .pr_1();
 
         if count == 0 {
+            let hotkey = self.data.hotkey.label();
+            let region_locked = self.data.region.is_some();
             list = list.child(
-                div()
+                Empty::new()
                     .p_4()
-                    .rounded_md()
                     .border_1()
-                    .border_color(colors.border)
                     .bg(colors.secondary)
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(colors.foreground)
-                            .child("Belum ada tangkapan soal."),
+                    .header(
+                        EmptyHeader::new()
+                            .media(
+                                EmptyMedia::new()
+                                    .with_variant(EmptyMediaVariant::Icon)
+                                    .child(Icon::new(IconName::Camera)),
+                            )
+                            .title(EmptyTitle::new().child("Belum ada tangkapan soal"))
+                            .description(EmptyDescription::new().text_xs().child(format!(
+                                "1) Kunci area soal sekali dengan Pilih Area.\n2) Tekan {hotkey} atau tombol Jepret untuk tiap soal.\n3) Buka tab Ekspor untuk PDF, Gambar, atau OCR."
+                            ))),
                     )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(colors.muted_foreground)
-                            .child(format!(
-                                "1) Klik 'Area' untuk drag & kunci kotak soal di browser.\n2) Tekan {} (atau klik Jepret) untuk setiap soal berikutnya.\n3) Buka tab Ekspor untuk simpan ke 1 PDF, Gambar, atau OCR TXT.",
-                                self.data.hotkey.label()
-                            )),
+                    .content(
+                        EmptyContent::new().child(
+                            Button::new("qc-empty-cta")
+                                .primary()
+                                .small()
+                                .icon(if region_locked {
+                                    IconName::Camera
+                                } else {
+                                    IconName::Crop
+                                })
+                                .label(if region_locked {
+                                    "Jepret Soal Pertama"
+                                } else {
+                                    "Pilih Area Soal"
+                                })
+                                .disabled(busy)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.trigger_quick_capture(window, cx);
+                                })),
+                        ),
                     ),
             );
         } else {
@@ -1187,11 +1831,9 @@ impl QuickCaptureWidget {
                 let dims = format!("{} × {} px", item.width, item.height);
 
                 list = list.child(
-                    div()
+                    h_flex()
                         .id(("qc-item-row", id))
-                        .flex()
-                        .items_center()
-                        .gap_2()
+                        .gap_2p5()
                         .p_1p5()
                         .rounded_md()
                         .border_1()
@@ -1205,11 +1847,12 @@ impl QuickCaptureWidget {
                         } else {
                             colors.background
                         })
+                        // Thumbnail (click to toggle preview)
                         .child(
                             div()
                                 .id(("qc-thumb", id))
-                                .w(px(68.))
-                                .h(px(44.))
+                                .w(px(72.))
+                                .h(px(46.))
                                 .flex_shrink_0()
                                 .rounded_sm()
                                 .overflow_hidden()
@@ -1231,17 +1874,34 @@ impl QuickCaptureWidget {
                                     )
                                 }),
                         )
+                        // Metadata column (clickable for preview)
                         .child(
-                            div()
+                            v_flex()
+                                .id(("qc-item-meta", id))
                                 .flex_1()
                                 .min_w_0()
-                                .flex()
-                                .flex_col()
+                                .gap_0p5()
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.open_preview(id, cx);
+                                }))
                                 .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(colors.foreground)
-                                        .child(format!("Soal #{:03}", index + 1)),
+                                    h_flex()
+                                        .gap_1p5()
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_semibold()
+                                                .text_color(colors.foreground)
+                                                .child(format!("Soal #{:02}", index + 1)),
+                                        )
+                                        .when(is_previewed, |row| {
+                                            row.child(
+                                                Icon::new(IconName::Eye)
+                                                    .xsmall()
+                                                    .text_color(colors.primary),
+                                            )
+                                        }),
                                 )
                                 .child(
                                     div()
@@ -1250,16 +1910,15 @@ impl QuickCaptureWidget {
                                         .child(dims),
                                 ),
                         )
+                        // Row icon actions
                         .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_1()
+                            h_flex()
+                                .gap_0p5()
                                 .child(
                                     Button::new(("qc-retake", id))
                                         .ghost()
                                         .xsmall()
-                                        .label("Ulang")
+                                        .icon(IconName::RefreshCw)
                                         .tooltip("Jepret ulang soal ini dari area terkunci")
                                         .disabled(busy)
                                         .on_click(cx.listener(move |this, _, window, cx| {
@@ -1270,7 +1929,7 @@ impl QuickCaptureWidget {
                                     Button::new(("qc-up", id))
                                         .ghost()
                                         .xsmall()
-                                        .label("↑")
+                                        .icon(IconName::ArrowUp)
                                         .tooltip("Naikkan urutan")
                                         .disabled(busy || is_first)
                                         .on_click(cx.listener(move |this, _, window, cx| {
@@ -1286,7 +1945,7 @@ impl QuickCaptureWidget {
                                     Button::new(("qc-down", id))
                                         .ghost()
                                         .xsmall()
-                                        .label("↓")
+                                        .icon(IconName::ArrowDown)
                                         .tooltip("Turunkan urutan")
                                         .disabled(busy || is_last)
                                         .on_click(cx.listener(move |this, _, window, cx| {
@@ -1297,7 +1956,7 @@ impl QuickCaptureWidget {
                                     Button::new(("qc-del", id))
                                         .ghost()
                                         .xsmall()
-                                        .label("×")
+                                        .icon(IconName::Trash)
                                         .tooltip("Hapus soal ini")
                                         .disabled(busy)
                                         .on_click(cx.listener(move |this, _, window, cx| {
@@ -1309,51 +1968,122 @@ impl QuickCaptureWidget {
             }
         }
 
-        div()
+        v_flex()
             .flex_1()
             .min_h_0()
-            .flex()
-            .flex_col()
             .gap_2()
+            .child(list_toolbar)
             .when_some(preview_meta, |el, (idx, w, h, img)| {
+                let is_first = idx == 0;
+                let is_last = idx + 1 >= count;
                 el.child(
-                    div()
+                    v_flex()
                         .p_2()
+                        .gap_1p5()
                         .rounded_md()
                         .border_1()
                         .border_color(colors.primary)
                         .bg(colors.secondary)
-                        .flex()
-                        .flex_col()
-                        .gap_1p5()
                         .child(
-                            div()
-                                .flex()
-                                .items_center()
+                            h_flex()
                                 .justify_between()
+                                .gap_1()
                                 .child(
-                                    div().text_xs().text_color(colors.foreground).child(format!(
-                                        "Pratinjau Soal #{:03} ({w}×{h} px)",
-                                        idx + 1
-                                    )),
+                                    h_flex()
+                                        .gap_1p5()
+                                        .min_w_0()
+                                        .child(
+                                            Icon::new(IconName::Eye)
+                                                .xsmall()
+                                                .text_color(colors.primary),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_semibold()
+                                                .text_color(colors.foreground)
+                                                .truncate()
+                                                .child(format!("Soal #{:02}", idx + 1)),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(colors.muted_foreground)
+                                                .child(format!("{w}×{h} px")),
+                                        ),
                                 )
                                 .child(
-                                    Button::new("qc-close-preview")
-                                        .ghost()
-                                        .xsmall()
-                                        .label("Tutup")
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.preview = None;
-                                            cx.notify();
-                                        })),
+                                    h_flex()
+                                        .gap_0p5()
+                                        .child(
+                                            Button::new("qc-preview-prev")
+                                                .ghost()
+                                                .xsmall()
+                                                .icon(IconName::ChevronUp)
+                                                .tooltip("Pratinjau soal sebelumnya")
+                                                .disabled(is_first)
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.step_preview(-1, cx);
+                                                })),
+                                        )
+                                        .child(
+                                            Button::new("qc-preview-next")
+                                                .ghost()
+                                                .xsmall()
+                                                .icon(IconName::ChevronDown)
+                                                .tooltip("Pratinjau soal berikutnya")
+                                                .disabled(is_last)
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.step_preview(1, cx);
+                                                })),
+                                        )
+                                        .child(
+                                            Button::new("qc-preview-retake")
+                                                .ghost()
+                                                .xsmall()
+                                                .icon(IconName::RefreshCw)
+                                                .tooltip("Jepret ulang soal ini")
+                                                .disabled(busy)
+                                                .on_click(cx.listener(
+                                                    move |this, _, window, cx| {
+                                                        this.retake_item(idx, window, cx);
+                                                    },
+                                                )),
+                                        )
+                                        .child(
+                                            Button::new("qc-preview-delete")
+                                                .ghost()
+                                                .xsmall()
+                                                .icon(IconName::Trash)
+                                                .tooltip("Hapus soal ini")
+                                                .disabled(busy)
+                                                .on_click(cx.listener(
+                                                    move |this, _, window, cx| {
+                                                        this.delete_item(idx, window, cx);
+                                                    },
+                                                )),
+                                        )
+                                        .child(
+                                            Button::new("qc-close-preview")
+                                                .ghost()
+                                                .xsmall()
+                                                .icon(IconName::X)
+                                                .tooltip("Tutup pratinjau")
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.preview = None;
+                                                    cx.notify();
+                                                })),
+                                        ),
                                 ),
                         )
                         .child(
                             div()
                                 .w_full()
-                                .h(px(156.))
+                                .h(px(148.))
                                 .rounded_sm()
                                 .overflow_hidden()
+                                .border_1()
+                                .border_color(colors.border)
                                 .bg(colors.background)
                                 .flex()
                                 .items_center()
@@ -1367,275 +2097,689 @@ impl QuickCaptureWidget {
                 )
             })
             .child(list)
+            .when(count > 0, |col| {
+                col.child(Separator::horizontal()).child(
+                    h_flex()
+                        .justify_between()
+                        .pt_0p5()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(colors.muted_foreground)
+                                .child(format!("{count} soal siap diekspor")),
+                        )
+                        .child(
+                            Button::new("qc-go-export")
+                                .primary()
+                                .small()
+                                .icon(IconName::FileOutput)
+                                .label("Lanjut Ekspor")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.switch_drawer_tab(DrawerTab::Export, cx);
+                                })),
+                        ),
+                )
+            })
     }
 
     fn render_export_tab(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
         let count = self.data.items.len();
         let disabled = count == 0 || self.active_export.is_some() || self.capturing;
+        let mode_ix = self.export_mode.tab_index();
 
-        div()
+        let format_selector = TabBar::new("qc-export-mode-tabs")
+            .segmented()
+            .small()
+            .w_full()
+            .selected_index(mode_ix)
+            .on_click(cx.listener(|this, ix: &usize, _, cx| {
+                this.export_mode = match *ix {
+                    1 => ExportKind::Images,
+                    2 => ExportKind::OcrTxt,
+                    _ => ExportKind::Pdf,
+                };
+                cx.notify();
+            }))
+            .child(Tab::new().icon(IconName::FileText).label("1 PDF"))
+            .child(Tab::new().icon(IconName::FileImage).label("Gambar"))
+            .child(Tab::new().icon(IconName::ScanText).label("OCR Teks"));
+
+        let detail_card = match self.export_mode {
+            ExportKind::Pdf => GroupBox::new()
+                .outline()
+                .p_3()
+                .child(
+                    v_flex()
+                        .gap_3()
+                        .child(
+                            v_flex()
+                                .gap_0p5()
+                                .child(
+                                    h_flex()
+                                        .justify_between()
+                                        .child(
+                                            div()
+                                                .text_sm()
+                                                .font_semibold()
+                                                .text_color(colors.foreground)
+                                                .child("Gabung menjadi 1 File PDF"),
+                                        )
+                                        .child(
+                                            Tag::secondary()
+                                                .small()
+                                                .child(format!("{count} halaman")),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(colors.muted_foreground)
+                                        .child(
+                                            "Setiap tangkapan menjadi satu halaman berurutan. Ideal untuk baca di Origo atau diunggah ke ChatGPT / NotebookLM.",
+                                        ),
+                                ),
+                        )
+                        .child(Separator::horizontal())
+                        .child(
+                            v_flex()
+                                .gap_1p5()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_medium()
+                                        .text_color(colors.foreground)
+                                        .child("Kompresi Gambar"),
+                                )
+                                .child(
+                                    ButtonGroup::new("qc-pdf-preset-group")
+                                        .outline()
+                                        .small()
+                                        .disabled(self.active_export.is_some())
+                                        .child(
+                                            Button::new("qc-pdf-jpeg")
+                                                .label(PdfExportPreset::AiCompactJpeg85.label())
+                                                .selected(
+                                                    self.pdf_preset
+                                                        == PdfExportPreset::AiCompactJpeg85,
+                                                ),
+                                        )
+                                        .child(
+                                            Button::new("qc-pdf-png")
+                                                .label(PdfExportPreset::LosslessPng.label())
+                                                .selected(
+                                                    self.pdf_preset == PdfExportPreset::LosslessPng,
+                                                ),
+                                        )
+                                        .on_click(cx.listener(|this, clicks: &Vec<usize>, _, cx| {
+                                            if clicks.contains(&0) {
+                                                this.pdf_preset = PdfExportPreset::AiCompactJpeg85;
+                                            } else if clicks.contains(&1) {
+                                                this.pdf_preset = PdfExportPreset::LosslessPng;
+                                            }
+                                            cx.notify();
+                                        })),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(colors.muted_foreground)
+                                        .child(match self.pdf_preset {
+                                            PdfExportPreset::AiCompactJpeg85 => {
+                                                "Ukuran file jauh lebih hemat, tetap tajam untuk teks soal."
+                                            }
+                                            PdfExportPreset::LosslessPng => {
+                                                "Kualitas piksel asli tanpa kompresi; ukuran file lebih besar."
+                                            }
+                                        }),
+                                ),
+                        )
+                        .child(
+                            h_flex()
+                                .justify_between()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(colors.foreground)
+                                        .child("Buka otomatis di Origo setelah tersimpan"),
+                                )
+                                .child(
+                                    Switch::new("qc-open-after-switch")
+                                        .small()
+                                        .checked(self.open_pdf_after)
+                                        .disabled(self.active_export.is_some())
+                                        .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                                            this.open_pdf_after = *checked;
+                                            cx.notify();
+                                        })),
+                                ),
+                        )
+                        .child(Separator::horizontal())
+                        .child(
+                            Button::new("qc-export-pdf")
+                                .primary()
+                                .w_full()
+                                .icon(IconName::Save)
+                                .label("Simpan sebagai 1 PDF…")
+                                .disabled(disabled)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.start_export_pdf(window, cx);
+                                })),
+                        ),
+                ),
+            ExportKind::Images => GroupBox::new()
+                .outline()
+                .p_3()
+                .child(
+                    v_flex()
+                        .gap_3()
+                        .child(
+                            v_flex()
+                                .gap_0p5()
+                                .child(
+                                    h_flex()
+                                        .justify_between()
+                                        .child(
+                                            div()
+                                                .text_sm()
+                                                .font_semibold()
+                                                .text_color(colors.foreground)
+                                                .child("Simpan sebagai Folder Gambar"),
+                                        )
+                                        .child(
+                                            Tag::secondary()
+                                                .small()
+                                                .child(format!("{count} file")),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(colors.muted_foreground)
+                                        .child(
+                                            "Membuat folder baru berisi soal-0001, soal-0002, dst. Aman dan tidak menimpa folder lama.",
+                                        ),
+                                ),
+                        )
+                        .child(Separator::horizontal())
+                        .child(
+                            v_flex()
+                                .gap_1p5()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_medium()
+                                        .text_color(colors.foreground)
+                                        .child("Format Berkas"),
+                                )
+                                .child(
+                                    ButtonGroup::new("qc-img-format-group")
+                                        .outline()
+                                        .small()
+                                        .disabled(self.active_export.is_some())
+                                        .child(
+                                            Button::new("qc-img-jpg")
+                                                .label(ImageFolderFormat::Jpeg90.label())
+                                                .selected(
+                                                    self.image_format == ImageFolderFormat::Jpeg90,
+                                                ),
+                                        )
+                                        .child(
+                                            Button::new("qc-img-png")
+                                                .label(ImageFolderFormat::Png.label())
+                                                .selected(
+                                                    self.image_format == ImageFolderFormat::Png,
+                                                ),
+                                        )
+                                        .on_click(cx.listener(|this, clicks: &Vec<usize>, _, cx| {
+                                            if clicks.contains(&0) {
+                                                this.image_format = ImageFolderFormat::Jpeg90;
+                                            } else if clicks.contains(&1) {
+                                                this.image_format = ImageFolderFormat::Png;
+                                            }
+                                            cx.notify();
+                                        })),
+                                ),
+                        )
+                        .child(Separator::horizontal())
+                        .child(
+                            Button::new("qc-export-imgs")
+                                .primary()
+                                .w_full()
+                                .icon(IconName::FolderOpen)
+                                .label("Pilih Folder & Simpan…")
+                                .disabled(disabled)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.start_export_images(window, cx);
+                                })),
+                        ),
+                ),
+            ExportKind::OcrTxt | ExportKind::OcrClipboard => GroupBox::new()
+                .outline()
+                .p_3()
+                .child(
+                    v_flex()
+                        .gap_3()
+                        .child(
+                            v_flex()
+                                .gap_0p5()
+                                .child(
+                                    h_flex()
+                                        .justify_between()
+                                        .child(
+                                            div()
+                                                .text_sm()
+                                                .font_semibold()
+                                                .text_color(colors.foreground)
+                                                .child("Ekstrak Teks OCR (Offline)"),
+                                        )
+                                        .child(Tag::info().outline().small().child("Tesseract")),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(colors.muted_foreground)
+                                        .child(
+                                            "Konversi semua tangkapan menjadi teks bersih secara offline untuk ditempel ke ChatGPT, Gemini, atau NotebookLM.",
+                                        ),
+                                ),
+                        )
+                        .child(Separator::horizontal())
+                        .child(
+                            v_flex()
+                                .gap_1p5()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_medium()
+                                        .text_color(colors.foreground)
+                                        .child("Bahasa OCR"),
+                                )
+                                .child(
+                                    ButtonGroup::new("qc-ocr-lang-group")
+                                        .outline()
+                                        .small()
+                                        .disabled(self.active_export.is_some())
+                                        .child(
+                                            Button::new("qc-ocr-iden")
+                                                .label("ID + EN")
+                                                .selected(
+                                                    self.ocr_language
+                                                        == Language::IndonesianEnglish,
+                                                ),
+                                        )
+                                        .child(
+                                            Button::new("qc-ocr-id")
+                                                .label("Indonesia")
+                                                .selected(
+                                                    self.ocr_language == Language::Indonesian,
+                                                ),
+                                        )
+                                        .child(
+                                            Button::new("qc-ocr-en")
+                                                .label("English")
+                                                .selected(self.ocr_language == Language::English),
+                                        )
+                                        .on_click(cx.listener(|this, clicks: &Vec<usize>, _, cx| {
+                                            if clicks.contains(&0) {
+                                                this.ocr_language = Language::IndonesianEnglish;
+                                            } else if clicks.contains(&1) {
+                                                this.ocr_language = Language::Indonesian;
+                                            } else if clicks.contains(&2) {
+                                                this.ocr_language = Language::English;
+                                            }
+                                            cx.notify();
+                                        })),
+                                ),
+                        )
+                        .child(
+                            h_flex()
+                                .justify_between()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(colors.foreground)
+                                        .child("Sertakan pemisah === Soal N ==="),
+                                )
+                                .child(
+                                    Switch::new("qc-ocr-headers-switch")
+                                        .small()
+                                        .checked(self.ocr_headers)
+                                        .disabled(self.active_export.is_some())
+                                        .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                                            this.ocr_headers = *checked;
+                                            cx.notify();
+                                        })),
+                                ),
+                        )
+                        .child(Separator::horizontal())
+                        .child(
+                            h_flex()
+                                .gap_2()
+                                .child(
+                                    Button::new("qc-export-ocr-copy")
+                                        .outline()
+                                        .flex_1()
+                                        .icon(IconName::ClipboardCopy)
+                                        .label("OCR & Salin")
+                                        .tooltip("Jalankan OCR lalu salin teks langsung ke clipboard")
+                                        .disabled(disabled)
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.start_copy_ocr_clipboard(window, cx);
+                                        })),
+                                )
+                                .child(
+                                    Button::new("qc-export-ocr")
+                                        .primary()
+                                        .flex_1()
+                                        .icon(IconName::Save)
+                                        .label("Simpan .TXT…")
+                                        .disabled(disabled)
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.start_export_ocr_txt(window, cx);
+                                        })),
+                                ),
+                        ),
+                ),
+        };
+
+        v_flex()
             .id("qc-export-scroll")
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            .gap_2p5()
+            .gap_3()
             .pr_1()
-            // Card 1: 1 PDF (Siap Upload AI)
+            .when(count == 0, |col| {
+                col.child(
+                    Alert::info(
+                        "qc-export-empty-alert",
+                        "Belum ada soal yang ditangkap. Jepret minimal 1 soal dulu untuk mengaktifkan ekspor.",
+                    )
+                    .xsmall(),
+                )
+            })
+            .child(format_selector)
+            .child(detail_card)
+    }
+
+    fn render_settings_tab(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = cx.theme().colors;
+        let busy = self.capturing || self.picking_region || self.active_export.is_some();
+        let monitors = monitor_count();
+        let status = self.hotkeys.status();
+        let count = self.data.items.len();
+
+        let area_detail = match self.data.region {
+            Some(r) => format!(
+                "{} × {} px di posisi ({}, {}) · Layar {}",
+                r.width, r.height, r.x, r.y, r.monitor_index
+            ),
+            None => "Belum ada area terkunci.".to_string(),
+        };
+
+        v_flex()
+            .id("qc-settings-scroll")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .gap_3()
+            .pr_1()
+            // Section 1: Area & Monitor
             .child(
-                div()
-                    .p_2p5()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(colors.border)
-                    .bg(colors.secondary)
-                    .flex()
-                    .flex_col()
-                    .gap_2()
+                GroupBox::new()
+                    .outline()
+                    .p_3()
                     .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
+                        v_flex()
+                            .gap_2p5()
                             .child(
-                                div()
-                                    .text_sm()
-                                    .text_color(colors.foreground)
-                                    .child("1. Gabung jadi 1 File PDF"),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(colors.muted_foreground)
-                                    .child(format!("{count} halaman")),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .gap_1p5()
-                            .child(
-                                Button::new("qc-pdf-jpeg")
-                                    .xsmall()
-                                    .outline()
-                                    .selected(self.pdf_preset == PdfExportPreset::AiCompactJpeg85)
-                                    .label(PdfExportPreset::AiCompactJpeg85.label())
-                                    .disabled(self.active_export.is_some())
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.pdf_preset = PdfExportPreset::AiCompactJpeg85;
-                                        cx.notify();
-                                    })),
-                            )
-                            .child(
-                                Button::new("qc-pdf-png")
-                                    .xsmall()
-                                    .outline()
-                                    .selected(self.pdf_preset == PdfExportPreset::LosslessPng)
-                                    .label(PdfExportPreset::LosslessPng.label())
-                                    .disabled(self.active_export.is_some())
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.pdf_preset = PdfExportPreset::LosslessPng;
-                                        cx.notify();
-                                    })),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_2()
-                            .child(
-                                Button::new("qc-open-after")
-                                    .ghost()
-                                    .xsmall()
-                                    .label(if self.open_pdf_after {
-                                        "[✓] Buka di Origo"
-                                    } else {
-                                        "[ ] Buka di Origo"
-                                    })
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.open_pdf_after = !this.open_pdf_after;
-                                        cx.notify();
-                                    })),
-                            )
-                            .child(
-                                Button::new("qc-export-pdf")
-                                    .primary()
-                                    .small()
-                                    .label("Simpan 1 PDF…")
-                                    .disabled(disabled)
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.start_export_pdf(window, cx);
-                                    })),
-                            ),
-                    ),
-            )
-            // Card 2: Folder Gambar
-            .child(
-                div()
-                    .p_2p5()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(colors.border)
-                    .bg(colors.secondary)
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(colors.foreground)
-                            .child("2. Simpan sebagai Folder Gambar"),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .flex()
+                                h_flex()
                                     .gap_1p5()
                                     .child(
-                                        Button::new("qc-img-jpg")
-                                            .xsmall()
-                                            .outline()
-                                            .selected(self.image_format == ImageFolderFormat::Jpeg90)
-                                            .label(ImageFolderFormat::Jpeg90.label())
-                                            .disabled(self.active_export.is_some())
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.image_format = ImageFolderFormat::Jpeg90;
-                                                cx.notify();
-                                            })),
+                                        Icon::new(IconName::Monitor)
+                                            .small()
+                                            .text_color(colors.muted_foreground),
                                     )
                                     .child(
-                                        Button::new("qc-img-png")
-                                            .xsmall()
-                                            .outline()
-                                            .selected(self.image_format == ImageFolderFormat::Png)
-                                            .label(ImageFolderFormat::Png.label())
-                                            .disabled(self.active_export.is_some())
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.image_format = ImageFolderFormat::Png;
-                                                cx.notify();
-                                            })),
+                                        div()
+                                            .text_xs()
+                                            .font_semibold()
+                                            .text_color(colors.foreground)
+                                            .child("Area & Layar Target"),
                                     ),
-                            )
-                            .child(
-                                Button::new("qc-export-imgs")
-                                    .small()
-                                    .label("Simpan Folder…")
-                                    .disabled(disabled)
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.start_export_images(window, cx);
-                                    })),
-                            ),
-                    ),
-            )
-            // Card 3: OCR -> TXT (Bahan AI)
-            .child(
-                div()
-                    .p_2p5()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(colors.border)
-                    .bg(colors.secondary)
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .text_color(colors.foreground)
-                                    .child("3. OCR → TXT (Langsung Bahan AI)"),
                             )
                             .child(
                                 div()
                                     .text_xs()
                                     .text_color(colors.muted_foreground)
+                                    .child(area_detail),
+                            )
+                            .child(
+                                h_flex()
+                                    .gap_1p5()
                                     .child(
-                                        "Ekstrak teks semua screenshot secara offline (Tesseract) siap tempel ke ChatGPT / NotebookLM.",
-                                    ),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .gap_1()
-                            .child(
-                                Button::new("qc-ocr-iden")
-                                    .xsmall()
-                                    .outline()
-                                    .selected(self.ocr_language == Language::IndonesianEnglish)
-                                    .label("ID + EN")
-                                    .disabled(self.active_export.is_some())
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.ocr_language = Language::IndonesianEnglish;
-                                        cx.notify();
-                                    })),
+                                        Button::new("qc-settings-pick-area")
+                                            .outline()
+                                            .small()
+                                            .icon(IconName::Crop)
+                                            .label(if self.data.region.is_some() {
+                                                "Ubah Area"
+                                            } else {
+                                                "Pilih Area"
+                                            })
+                                            .disabled(busy)
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.start_region_picker(None, window, cx);
+                                            })),
+                                    )
+                                    .when(self.data.region.is_some(), |row| {
+                                        row.child(
+                                            Button::new("qc-settings-reset-area")
+                                                .ghost()
+                                                .small()
+                                                .icon(IconName::RotateCcw)
+                                                .label("Lepas Kunci")
+                                                .disabled(busy)
+                                                .on_click(cx.listener(|this, _, window, cx| {
+                                                    this.reset_region(window, cx);
+                                                })),
+                                        )
+                                    }),
                             )
-                            .child(
-                                Button::new("qc-ocr-id")
-                                    .xsmall()
+                            .when(monitors > 1, |col| {
+                                let mut group = ButtonGroup::new("qc-monitor-group")
                                     .outline()
-                                    .selected(self.ocr_language == Language::Indonesian)
-                                    .label("ID")
-                                    .disabled(self.active_export.is_some())
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.ocr_language = Language::Indonesian;
-                                        cx.notify();
-                                    })),
-                            )
-                            .child(
-                                Button::new("qc-ocr-en")
                                     .xsmall()
-                                    .outline()
-                                    .selected(self.ocr_language == Language::English)
-                                    .label("EN")
-                                    .disabled(self.active_export.is_some())
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.ocr_language = Language::English;
-                                        cx.notify();
-                                    })),
-                            ),
-                    )
+                                    .disabled(busy);
+                                for m in 1..=monitors {
+                                    group = group.child(
+                                        Button::new(("qc-mon", m))
+                                            .label(format!("Layar {m}"))
+                                            .selected(self.data.monitor_index == m),
+                                    );
+                                }
+                                col.child(Separator::horizontal()).child(
+                                    h_flex()
+                                        .justify_between()
+                                        .gap_2()
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(colors.foreground)
+                                                .child("Monitor Target"),
+                                        )
+                                        .child(group.on_click(cx.listener(
+                                            |this, clicks: &Vec<usize>, window, cx| {
+                                                if let Some(&ix) = clicks.first() {
+                                                    this.select_monitor(ix + 1, window, cx);
+                                                }
+                                            },
+                                        ))),
+                                )
+                            }),
+                    ),
+            )
+            // Section 2: Global Hotkeys
+            .child(
+                GroupBox::new()
+                    .outline()
+                    .p_3()
                     .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_2()
+                        v_flex()
+                            .gap_2p5()
                             .child(
-                                Button::new("qc-ocr-headers")
-                                    .ghost()
-                                    .xsmall()
-                                    .label(if self.ocr_headers {
-                                        "[✓] === Soal N ==="
+                                h_flex()
+                                    .justify_between()
+                                    .child(
+                                        h_flex()
+                                            .gap_1p5()
+                                            .child(
+                                                Icon::new(IconName::Keyboard)
+                                                    .small()
+                                                    .text_color(colors.muted_foreground),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .font_semibold()
+                                                    .text_color(colors.foreground)
+                                                    .child("Pintasan Global"),
+                                            ),
+                                    )
+                                    .child(if status.capture_ok {
+                                        Tag::success().outline().small().child("Aktif")
                                     } else {
-                                        "[ ] === Soal N ==="
-                                    })
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.ocr_headers = !this.ocr_headers;
-                                        cx.notify();
-                                    })),
+                                        Tag::warning().outline().small().child("Bentrok")
+                                    }),
                             )
                             .child(
-                                Button::new("qc-export-ocr")
-                                    .primary()
-                                    .small()
-                                    .label("OCR → TXT…")
-                                    .disabled(disabled)
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.start_export_ocr_txt(window, cx);
-                                    })),
+                                h_flex()
+                                    .justify_between()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(colors.foreground)
+                                            .child("Tombol Jepret"),
+                                    )
+                                    .child(
+                                        ButtonGroup::new("qc-hotkey-group")
+                                            .outline()
+                                            .xsmall()
+                                            .child(
+                                                Button::new("qc-hk-f9")
+                                                    .label("F9")
+                                                    .selected(self.data.hotkey == HotkeyPreset::F9),
+                                            )
+                                            .child(
+                                                Button::new("qc-hk-altshiftc")
+                                                    .label("Alt+Shift+C")
+                                                    .selected(
+                                                        self.data.hotkey == HotkeyPreset::AltShiftC,
+                                                    ),
+                                            )
+                                            .on_click(cx.listener(
+                                                |this, clicks: &Vec<usize>, window, cx| {
+                                                    if clicks.contains(&0) {
+                                                        this.set_hotkey_preset(
+                                                            HotkeyPreset::F9,
+                                                            window,
+                                                            cx,
+                                                        );
+                                                    } else if clicks.contains(&1) {
+                                                        this.set_hotkey_preset(
+                                                            HotkeyPreset::AltShiftC,
+                                                            window,
+                                                            cx,
+                                                        );
+                                                    }
+                                                },
+                                            )),
+                                    ),
+                            )
+                            .child(
+                                h_flex()
+                                    .justify_between()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(colors.muted_foreground)
+                                            .child("Pilih Ulang Area"),
+                                    )
+                                    .child(Tag::secondary().small().child("Alt+Shift+R")),
+                            ),
+                    ),
+            )
+            // Section 3: Capture Protection & Session Info
+            .child(
+                GroupBox::new()
+                    .outline()
+                    .p_3()
+                    .child(
+                        v_flex()
+                            .gap_2p5()
+                            .child(
+                                h_flex()
+                                    .justify_between()
+                                    .gap_2()
+                                    .child(
+                                        v_flex()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .gap_0p5()
+                                            .child(
+                                                h_flex()
+                                                    .gap_1p5()
+                                                    .child(
+                                                        Icon::new(IconName::ShieldCheck)
+                                                            .small()
+                                                            .text_color(colors.muted_foreground),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .font_semibold()
+                                                            .text_color(colors.foreground)
+                                                            .child("Cegah Duplikat Otomatis"),
+                                                    ),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(colors.muted_foreground)
+                                                    .child(
+                                                        "Peringatkan jika tangkapan identik dengan soal sebelumnya.",
+                                                    ),
+                                            ),
+                                    )
+                                    .child(
+                                        Switch::new("qc-dup-guard-switch")
+                                            .small()
+                                            .checked(self.data.duplicate_guard)
+                                            .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                                                this.set_duplicate_guard(*checked, cx);
+                                            })),
+                                    ),
+                            )
+                            .child(Separator::horizontal())
+                            .child(
+                                h_flex()
+                                    .justify_between()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(colors.muted_foreground)
+                                            .child("Sesi tersimpan otomatis di disk"),
+                                    )
+                                    .child(
+                                        Tag::secondary()
+                                            .small()
+                                            .child(format!("{count} / {MAX_CAPTURE_ITEMS}")),
+                                    ),
                             ),
                     ),
             )
@@ -1646,19 +2790,12 @@ impl Render for QuickCaptureWidget {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
         let count = self.data.items.len();
-        let region_locked = self.data.region.is_some();
-        let busy = self.capturing || self.picking_region || self.active_export.is_some();
-        let monitors = monitor_count();
-        let hotkey_label = self.data.hotkey.label();
+        let feedback = self.render_feedback_strip(cx);
 
-        let dragging = self.drag.is_some();
-
-        div()
+        v_flex()
             .id("quick-capture-floating")
             .track_focus(&self.focus)
             .size_full()
-            .flex()
-            .flex_col()
             .rounded_lg()
             .border_1()
             .border_color(colors.border)
@@ -1690,359 +2827,43 @@ impl Render for QuickCaptureWidget {
                     }
                 }),
             )
-            // Top Pill Bar (always visible)
-            .child(
-                div()
-                    .h(px(PILL_HEIGHT_COMPACT))
-                    .px_2()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .border_b_1()
-                    .border_color(if self.expanded
-                        || self.banner.is_some()
-                        || self.pending_duplicate.is_some()
-                        || self.active_export.is_some()
-                    {
-                        colors.border
-                    } else {
-                        gpui::transparent_black()
-                    })
-                    // Drag handle
-                    .child(
-                        div()
-                            .id("qc-drag-handle")
-                            .w(px(26.))
-                            .h(px(34.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded_sm()
-                            .when(dragging, |el| el.cursor_grabbing().bg(colors.secondary))
-                            .when(!dragging, |el| el.cursor_grab())
-                            .text_sm()
-                            .text_color(colors.muted_foreground)
-                            .child("⋮⋮")
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _, window, cx| {
-                                    this.drag = WindowDrag::begin(window);
-                                    cx.stop_propagation();
-                                    cx.notify();
-                                }),
-                            ),
-                    )
-                    // Primary Capture Button
-                    .child(
-                        Button::new("qc-capture-btn")
-                            .primary()
-                            .small()
-                            .label(if self.capturing {
-                                "…"
-                            } else if region_locked {
-                                "Jepret"
-                            } else {
-                                "Pilih & Jepret"
-                            })
-                            .tooltip(if region_locked {
-                                format!("Jepret area terkunci ({hotkey_label})")
-                            } else {
-                                "Drag area soal pertama kali".into()
-                            })
-                            .disabled(busy)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.trigger_quick_capture(window, cx);
-                            })),
-                    )
-                    // Area Lock / Re-pick Button
-                    .child(
-                        Button::new("qc-area-btn")
-                            .small()
-                            .outline()
-                            .label(if region_locked { "● Area" } else { "Area" })
-                            .tooltip("Pilih ulang & kunci area soal (Alt+Shift+R)")
-                            .disabled(busy)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.start_region_picker(None, window, cx);
-                            })),
-                    )
-                    // Counter Pill -> toggle List drawer
-                    .child(
-                        Button::new("qc-count-btn")
-                            .small()
-                            .outline()
-                            .selected(self.expanded && self.tab == DrawerTab::List)
-                            .label(format!("{count}"))
-                            .tooltip("Buka daftar & pratinjau tangkapan")
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.toggle_drawer(Some(DrawerTab::List), window, cx);
-                            })),
-                    )
-                    // Export shortcut button -> toggle Export drawer
-                    .child(
-                        Button::new("qc-export-tab-btn")
-                            .small()
-                            .ghost()
-                            .selected(self.expanded && self.tab == DrawerTab::Export)
-                            .label("Ekspor")
-                            .tooltip("Ekspor ke 1 PDF, Folder Gambar, atau OCR TXT")
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.toggle_drawer(Some(DrawerTab::Export), window, cx);
-                            })),
-                    )
-                    .child(
-                        div()
-                            .id("qc-drag-spacer")
-                            .flex_1()
-                            .h_full()
-                            .when(dragging, |el| el.cursor_grabbing())
-                            .when(!dragging, |el| el.cursor_grab())
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _, window, cx| {
-                                    this.drag = WindowDrag::begin(window);
-                                    cx.stop_propagation();
-                                    cx.notify();
-                                }),
-                            ),
-                    )
-                    // Restore Origo button
-                    .child(
-                        Button::new("qc-restore-origo")
-                            .ghost()
-                            .xsmall()
-                            .label("↗")
-                            .tooltip("Tampilkan kembali jendela utama Origo")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.restore_origo(cx);
-                            })),
-                    )
-                    // Close widget button
-                    .child(
-                        Button::new("qc-close-btn")
-                            .ghost()
-                            .xsmall()
-                            .label("×")
-                            .tooltip("Tutup widget Capture & kembali ke Origo")
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.close_widget(window, cx);
-                            })),
-                    ),
-            )
-            // Active Export Progress Bar
-            .when_some(self.active_export.as_ref().map(ActiveExport::label), |el, label| {
-                el.child(
-                    div()
-                        .px_2p5()
-                        .py_1p5()
-                        .bg(colors.accent)
-                        .border_b_1()
-                        .border_color(colors.border)
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(div().flex_1().text_xs().truncate().child(label))
-                        .child(
-                            Button::new("qc-cancel-export")
-                                .ghost()
-                                .xsmall()
-                                .label("Batal")
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.cancel_export(window, cx);
-                                })),
-                        ),
-                )
-            })
-            // Status / Duplicate Banner
-            .when(self.active_export.is_none(), |el| {
-                el.when_some(self.banner.clone(), |el, banner| {
-                    let has_dup = self.pending_duplicate.is_some();
-                    let text_color = match banner.tone {
-                        BannerTone::Error => colors.danger,
-                        BannerTone::Warning => gpui::rgb(0xb45309).into(),
-                        BannerTone::Success => gpui::rgb(0x15803d).into(),
-                        BannerTone::Info => colors.muted_foreground,
-                    };
-                    el.child(
-                        div()
-                            .px_2p5()
-                            .py_1p5()
-                            .bg(colors.secondary)
-                            .border_b_1()
-                            .border_color(colors.border)
-                            .flex()
-                            .items_center()
-                            .gap_1p5()
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .text_xs()
-                                    .text_color(text_color)
-                                    .truncate()
-                                    .child(banner.text),
-                            )
-                            .when(has_dup, |row| {
-                                row.child(
-                                    Button::new("qc-force-dup")
-                                        .xsmall()
-                                        .outline()
-                                        .label("Tetap Simpan")
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.force_save_duplicate(window, cx);
-                                        })),
-                                )
-                            })
-                            .child(
-                                Button::new("qc-dismiss-banner")
-                                    .ghost()
-                                    .xsmall()
-                                    .label("×")
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.clear_banner(window);
-                                        cx.notify();
-                                    })),
-                            ),
-                    )
-                })
-            })
-            // Expandable Drawer Body
+            // 1. Always-visible Floating Pill Bar
+            .child(self.render_pill_bar(cx))
+            // 2. Live Progress Bar or Semantic Feedback Banner
+            .when_some(feedback, |el, strip| el.child(strip))
+            // 3. Expandable Drawer with GPUI-Kit Segmented TabBar
             .when(self.expanded, |el| {
                 el.child(
-                    div()
+                    v_flex()
                         .flex_1()
                         .min_h_0()
-                        .p_2p5()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        // Quick Settings & Utility Strip
+                        .p_3()
+                        .gap_2p5()
                         .child(
-                            div()
-                                .flex()
-                                .flex_wrap()
-                                .items_center()
-                                .gap_1()
+                            TabBar::new("qc-drawer-tabs")
+                                .segmented()
+                                .small()
+                                .w_full()
+                                .selected_index(self.tab.index())
+                                .on_click(cx.listener(|this, ix: &usize, _, cx| {
+                                    this.switch_drawer_tab(DrawerTab::from_index(*ix), cx);
+                                }))
                                 .child(
-                                    Button::new("qc-hotkey-toggle")
-                                        .xsmall()
-                                        .outline()
-                                        .label(format!("Hotkey: {hotkey_label}"))
-                                        .tooltip("Klik untuk ganti hotkey global (F9 ↔ Alt+Shift+C)")
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.toggle_hotkey_preset(window, cx);
-                                        })),
+                                    Tab::new()
+                                        .icon(IconName::Images)
+                                        .label(format!("Tangkapan ({count})")),
                                 )
-                                .when(monitors > 1, |row| {
-                                    row.child(
-                                        Button::new("qc-monitor-cycle")
-                                            .xsmall()
-                                            .outline()
-                                            .label(format!("Layar {}", self.data.monitor_index))
-                                            .tooltip("Ganti monitor target tangkapan")
-                                            .on_click(cx.listener(|this, _, window, cx| {
-                                                this.cycle_monitor(window, cx);
-                                            })),
-                                    )
-                                })
-                                .child(
-                                    Button::new("qc-dup-guard")
-                                        .xsmall()
-                                        .outline()
-                                        .selected(self.data.duplicate_guard)
-                                        .label("Anti-duplikat")
-                                        .tooltip("Cegah jepret ganda bila soal belum berpindah")
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.toggle_duplicate_guard(cx);
-                                        })),
-                                )
-                                .child(div().flex_1())
-                                .child(
-                                    Button::new("qc-undo-btn")
-                                        .xsmall()
-                                        .ghost()
-                                        .label("Undo")
-                                        .disabled(count == 0 || busy)
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.undo_last(window, cx);
-                                        })),
-                                )
-                                .when(!self.confirm_clear, |row| {
-                                    row.child(
-                                        Button::new("qc-clear-ask")
-                                            .xsmall()
-                                            .ghost()
-                                            .label("Kosongkan")
-                                            .disabled(count == 0 || busy)
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.confirm_clear = true;
-                                                cx.notify();
-                                            })),
-                                    )
-                                })
-                                .when(self.confirm_clear, |row| {
-                                    row.child(
-                                        Button::new("qc-clear-yes")
-                                            .xsmall()
-                                            .danger()
-                                            .label("Yakin Hapus?")
-                                            .on_click(cx.listener(|this, _, window, cx| {
-                                                this.clear_all_items(window, cx);
-                                            })),
-                                    )
-                                }),
+                                .child(Tab::new().icon(IconName::FileOutput).label("Ekspor"))
+                                .child(Tab::new().icon(IconName::Settings2).label("Pengaturan")),
                         )
-                        // Drawer Tabs
-                        .child(
-                            div()
-                                .flex()
-                                .gap_1p5()
-                                .child(
-                                    Button::new("qc-tab-list")
-                                        .small()
-                                        .outline()
-                                        .selected(self.tab == DrawerTab::List)
-                                        .label(format!("Daftar ({count})"))
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.tab = DrawerTab::List;
-                                            this.ensure_thumbs_loaded(cx);
-                                            cx.notify();
-                                        })),
-                                )
-                                .child(
-                                    Button::new("qc-tab-export")
-                                        .small()
-                                        .outline()
-                                        .selected(self.tab == DrawerTab::Export)
-                                        .label("Ekspor (PDF / Gambar / OCR TXT)")
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.tab = DrawerTab::Export;
-                                            cx.notify();
-                                        })),
-                                ),
-                        )
-                        // Locked region summary pill
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(colors.muted_foreground)
-                                .child(match self.data.region {
-                                    Some(r) => format!(
-                                        "Area terkunci: {}×{} px di ({}, {}) · Layar {} · Area ulang: Alt+Shift+R",
-                                        r.width, r.height, r.x, r.y, r.monitor_index
-                                    ),
-                                    None => {
-                                        "Area belum dikunci — klik 'Area' atau tekan Alt+Shift+R untuk drag kotak soal."
-                                            .into()
-                                    }
-                                }),
-                        )
-                        // Tab Content
                         .when(self.tab == DrawerTab::List, |body| {
                             body.child(self.render_list_tab(cx))
                         })
                         .when(self.tab == DrawerTab::Export, |body| {
                             body.child(self.render_export_tab(cx))
+                        })
+                        .when(self.tab == DrawerTab::Settings, |body| {
+                            body.child(self.render_settings_tab(cx))
                         }),
                 )
             })
